@@ -15035,6 +15035,28 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     if (!t || (t.mid || t.songmid) !== id) throw new Error("QQ Music song identity mismatch");
     return idNumber(t.id || t.songid, "song ID");
   }
+  async function similar2({ id }) {
+    const s = await account2();
+    try {
+      const songid = await songID(s, id);
+      const data = await call(s, "music.recommend.TrackRelationServer", "GetSimilarSongs", { songid });
+      const groups = data?.vecSongNew;
+      if (groups != null && !Array.isArray(groups)) throw new Error("QQ Music: malformed similar songs");
+      const rows = [];
+      for (const group of groups || []) {
+        if (group == null) continue;
+        if (typeof group !== "object" || Array.isArray(group)) throw new Error("QQ Music: malformed similar songs");
+        const songs = group.songs;
+        if (songs == null) continue;
+        if (!Array.isArray(songs)) throw new Error("QQ Music: malformed similar songs");
+        rows.push(...songs);
+      }
+      return rows.map((row) => row?.track).filter((track) => track && typeof track.mid === "string" && track.mid).map(trackOf2).filter((track) => track.id);
+    } catch (error) {
+      if (error?.qqGlobalCode === 0 && [1e3, 104400, 104401].includes(error?.qqCode)) throw qqAuthError("QQ Music login expired", "signIn");
+      throw error;
+    }
+  }
   async function reportSongID(id) {
     const s = await account2();
     return { s, numeric: await songID(s, id) };
@@ -15267,7 +15289,8 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     addToPlaylist: (args) => editSongs(args, true),
     removeFromPlaylist: (args) => editSongs(args, false),
     played: played2,
-    stopped: stopped2
+    stopped: stopped2,
+    similar: similar2
   };
 }
 var qqLibrary = createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi: cgi, cgi, trackOf });
@@ -15284,6 +15307,7 @@ var addToPlaylist = qqLibrary.addToPlaylist;
 var removeFromPlaylist = qqLibrary.removeFromPlaylist;
 var played = qqLibrary.played;
 var stopped = qqLibrary.stopped;
+var similar = qqLibrary.similar;
 async function playlist({ id }) {
   if (id.startsWith("chart:") || !qqReadSession()) return qqBrowse.playlist({ id });
   return qqLibrary.playlist({ id });
@@ -16094,6 +16118,7 @@ export {
   search,
   signIn,
   signOut,
+  similar,
   stationNext,
   stations,
   stopped,

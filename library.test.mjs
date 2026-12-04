@@ -250,6 +250,66 @@ test('saved playlist reports an error when both sources refuse it', async () => 
   await assert.rejects(lib.playlist({ id: '901' }), /QQ Music: 10/);
 });
 
+// 相似歌曲只查询所选歌曲：先用歌曲详情核对 MID，再按数字 ID 请求关联列表。
+test('similar resolves the seed song and maps related track rows', async () => {
+  const { lib, calls } = setup((method, p) => {
+    if (method === 'get_song_detail_yqq') { assert.equal(p.song_mid, 'song1'); return { track_info: { mid: 'song1', id: 42 } }; }
+    if (method === 'GetSimilarSongs') {
+      assert.deepEqual(p, { songid: 42 });
+      return { vecSongNew: [{ songs: [{ track: { mid: 'song2', name: 'Related' } }, { track: { mid: '', name: 'Uploaded' } }] }, { songs: [] }] };
+    }
+    throw new Error(method);
+  });
+  assert.deepEqual((await lib.similar({ id: 'song1' })).map(t => [t.id, t.name]), [['song2', 'Related']]);
+  assert.deepEqual(calls.map(c => c.method), ['get_song_detail_yqq', 'GetSimilarSongs']);
+  assert.equal(calls[1].module, 'music.recommend.TrackRelationServer');
+});
+
+test('similar rejects a mismatched seed identity without asking for relations', async () => {
+  const { lib, calls } = setup(method => {
+    assert.equal(method, 'get_song_detail_yqq');
+    return { track_info: { mid: 'other', id: 7 } };
+  });
+  await assert.rejects(lib.similar({ id: 'song1' }), /identity mismatch/);
+  assert.equal(calls.some(c => c.method === 'GetSimilarSongs'), false);
+});
+
+// 上游成功但清单缺省是真实的空结果；组或列表存在却结构损坏时不能吞成“没有相似歌曲”。
+test('similar treats missing relation lists as no results and rejects damaged groups and lists', async () => {
+  const detail = { track_info: { mid: 'song1', id: 42 } };
+  for (const reply of [{ vecSongNew: null }, { vecSongNew: [] }, {}, { vecSongNew: [null, {}] }, { vecSongNew: [{ songs: null }] }]) {
+    const { lib } = setup(method => method === 'get_song_detail_yqq' ? detail : reply);
+    assert.deepEqual(await lib.similar({ id: 'song1' }), []);
+  }
+  for (const reply of [{ vecSongNew: {} }, { vecSongNew: [{ songs: {} }] }, { vecSongNew: ['broken'] }, { vecSongNew: [[]] }]) {
+    const { lib } = setup(method => method === 'get_song_detail_yqq' ? detail : reply);
+    await assert.rejects(lib.similar({ id: 'song1' }), /malformed/);
+  }
+});
+
+// 歌曲详情这一步就遇到会话过期时也按 signIn 处理，并且不再发相似歌曲请求。
+test('similar maps an expired session on the seed lookup without asking for relations', async () => {
+  const expired = Object.assign(new Error('QQ Music get_song_detail_yqq: 0/104401'), { qqGlobalCode: 0, qqCode: 104401 });
+  const { lib, calls } = setup(() => { throw expired; });
+  await assert.rejects(lib.similar({ id: 'song1' }), { code: 'signIn' });
+  assert.deepEqual(calls.map(c => c.method), ['get_song_detail_yqq']);
+});
+
+// 未登录和会话过期都按 signIn 处理；其他请求错误原样抛出。
+test('similar reports sign-in for signed-out or expired sessions and surfaces request failures', async () => {
+  const { lib: guest, calls } = setup(() => { throw new Error('unexpected'); }, null);
+  await assert.rejects(guest.similar({ id: 'song1' }), { code: 'signIn' });
+  assert.equal(calls.length, 0);
+
+  const detail = { track_info: { mid: 'song1', id: 42 } };
+  const expired = Object.assign(new Error('QQ Music GetSimilarSongs: 0/1000'), { qqGlobalCode: 0, qqCode: 1000 });
+  const { lib: stale } = setup(method => { if (method === 'get_song_detail_yqq') return detail; throw expired; });
+  await assert.rejects(stale.similar({ id: 'song1' }), { code: 'signIn' });
+
+  const { lib: broken } = setup(method => { if (method === 'get_song_detail_yqq') return detail; throw new Error('QQ Music HTTP 503'); });
+  await assert.rejects(broken.similar({ id: 'song1' }), /HTTP 503/);
+});
+
 // 播放上报走官方两个免签名通道，都只认数字歌曲 ID；失败静默，不打断播放。
 test('played and stopped report the play count and the play time beacon', async () => {
   const requests = [];

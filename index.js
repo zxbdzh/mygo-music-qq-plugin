@@ -584,6 +584,33 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     if (!t || (t.mid || t.songmid) !== id) throw new Error('QQ Music song identity mismatch');
     return idNumber(t.id || t.songid, 'song ID');
   }
+  // 相似歌曲接口只认数字歌曲 ID，匿名调用会返回空清单而不是报错，所以先要求登录。
+  // 歌曲详情和关系查询任一步遇到服务端会话失效，都按未登录处理；songID 内部已校验 MID 和种子歌身份。
+  async function similar({ id }) {
+    const s = await account();
+    try {
+      const songid = await songID(s, id);
+      const data = await call(s, 'music.recommend.TrackRelationServer', 'GetSimilarSongs', { songid });
+      const groups = data?.vecSongNew;
+      if (groups != null && !Array.isArray(groups)) throw new Error('QQ Music: malformed similar songs');
+      const rows = [];
+      for (const group of groups || []) {
+        if (group == null) continue; // 缺省组按没有处理
+        // 组存在但结构损坏时报错，避免把格式变化误报成“没有相似歌曲”。
+        if (typeof group !== 'object' || Array.isArray(group)) throw new Error('QQ Music: malformed similar songs');
+        const songs = group.songs;
+        if (songs == null) continue; // 缺省列表按没有处理
+        if (!Array.isArray(songs)) throw new Error('QQ Music: malformed similar songs');
+        rows.push(...songs);
+      }
+      // 上传的本地文件没有 MID，无法播放；与歌单接口一致地跳过。
+      return rows.map(row => row?.track).filter(track => track && typeof track.mid === 'string' && track.mid).map(trackOf).filter(track => track.id);
+    } catch (error) {
+      // 本地凭据还在但服务端已失效时，按未登录处理，让播放器重新引导登录。
+      if (error?.qqGlobalCode === 0 && [1000, 104400, 104401].includes(error?.qqCode)) throw qqAuthError('QQ Music login expired', 'signIn');
+      throw error;
+    }
+  }
 
   // 官方播放上报只认数字歌曲 ID，且两个通道都不签名、不需要 Cookie。
   // 上报失败一律吞掉：播放器把错误当成播放出问题会去恢复。
@@ -793,7 +820,7 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
   }
   return { playlists, playlist, liked, isLiked, like, savedAlbums, saveAlbum, createPlaylist, renamePlaylist, deletePlaylist,
     addToPlaylist: args => editSongs(args, true), removeFromPlaylist: args => editSongs(args, false),
-    played, stopped };
+    played, stopped, similar };
 }
 
 const qqLibrary = createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi: cgi, cgi, trackOf });
@@ -810,6 +837,7 @@ export const addToPlaylist = qqLibrary.addToPlaylist;
 export const removeFromPlaylist = qqLibrary.removeFromPlaylist;
 export const played = qqLibrary.played;
 export const stopped = qqLibrary.stopped;
+export const similar = qqLibrary.similar;
 export async function playlist({ id }) {
   if (id.startsWith("chart:") || !qqReadSession()) return qqBrowse.playlist({ id });
   return qqLibrary.playlist({ id });

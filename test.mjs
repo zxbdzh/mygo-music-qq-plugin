@@ -751,3 +751,16 @@ test('disabled external sources skip both configured scripts', async () => {
   assert.equal((await plugin.stream({ id: mid })).url, 'https://stream.qqmusic.qq.com/fixture.mp3');
   assert.ok(calls.every(call => call.url.startsWith('https://u.y.qq.com')));
 });
+
+// 宿主通过导出探测相似歌曲能力；缺少该导出时入口会被隐藏。
+test('similar() export queries related tracks through the signed-in session', async () => {
+  storage.set('qqmusic.auth.v1', { musicid: '12345', musickey: 'Q_test', loginType: 2 });
+  respond = (_input, init) => {
+    const request = JSON.parse(init.body).req_0;
+    if (request.method === 'get_song_detail_yqq') return response(envelope({ track_info: song }));
+    assert.equal(request.method, 'GetSimilarSongs');
+    assert.equal(request.param.songid, 42);
+    return response(envelope({ vecSongNew: [{ songs: [{ track: { mid: 'related1', name: 'Related' } }] }] }));
+  };
+  assert.deepEqual((await plugin.similar({ id: mid })).map(t => [t.id, t.name]), [['related1', 'Related']]);
+});
