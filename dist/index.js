@@ -14723,7 +14723,16 @@ async function artist({ id }) {
   if (!result.id) result.id = id;
   const list = await rpc("music.musichallAlbum.AlbumListServer", "GetAlbumList", { sort: 5, singermid: id, begin: 0, num: 50 }, { ct: 24, cv: 0 });
   const albums = (list.albumList || list.albumlist || []).map(albumOf).filter((a) => a.id);
-  return { artist: result, tracks: (data.songlist || []).map(trackOf).filter((t) => t.id), albums };
+  return { artist: result, tracks: (data.songlist || []).map(trackOf).filter((t) => t.id), albums, sections: await similarArtists(id) };
+}
+async function similarArtists(id) {
+  try {
+    const data = await rpc("music.SimilarSingerSvr", "GetSimilarSingerList", { singerMid: id, number: 10 });
+    const artists = (data?.singerlist || []).map(artistOf).filter((a) => a.id && a.id !== id);
+    return artists.length ? [{ title: host.t("Similar artists"), artists }] : [];
+  } catch {
+    return [];
+  }
 }
 function stations() {
   return [{ id: "personal-fm", name: host.t("Personal FM") }];

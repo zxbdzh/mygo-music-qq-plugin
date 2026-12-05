@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createLibrary } from './index.js';
+import { createLibrary, artist } from './index.js';
 
 const signed = { musicid: '10001', musickey: 'test', loginType: 2, encryptUin: 'encrypted' };
 function setup(handler, session = signed, options = {}) {
@@ -504,4 +504,34 @@ test('alternatives maps other versions and drops the current song', async () => 
 test('alternatives rejects a malformed version list', async () => {
   const { lib } = setup(() => { throw new Error('unexpected auth rpc'); }, signed, { rpc: () => ({ versionList: {} }) });
   await assert.rejects(lib.alternatives({ id: 'song1' }), /malformed other versions/);
+});
+
+// 歌手页把相似歌手作为追加区块；接口失败时只返回主体，不影响页面。
+test('artist adds similar artists as a section', async () => {
+  const realFetch = globalThis.fetch;
+  const realHost = globalThis.host;
+  let failSimilar = false;
+  globalThis.host = { ...realHost, storage: { get: () => null, set() {}, remove() {} }, t: s => s };
+  globalThis.fetch = async (url, init) => {
+    const { method } = JSON.parse(init.body).req_0;
+    if (failSimilar && method === 'GetSimilarSingerList') throw new Error('network down');
+    const data = {
+      get_singer_detail_info: { singer_info: { mid: 's1', name: 'Seed' }, songlist: [] },
+      GetAlbumList: { albumList: [] },
+      GetSimilarSingerList: { singerlist: [{ singerMid: 's2', singerName: 'Other' }, { singerMid: 's1', singerName: 'Seed' }] },
+    }[method];
+    return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data } }));
+  };
+  try {
+    const page = await artist({ id: 's1' });
+    assert.deepEqual(page.sections.map(s => s.title), ['Similar artists']);
+    // 排除当前歌手自身。
+    assert.deepEqual(page.sections[0].artists.map(a => a.id), ['s2']);
+
+    failSimilar = true;
+    assert.deepEqual((await artist({ id: 's1' })).sections, []);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;
+  }
 });
