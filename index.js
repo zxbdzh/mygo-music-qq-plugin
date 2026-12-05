@@ -549,6 +549,8 @@ export async function home() {
   }
   // 猜你喜欢接的是私人电台的同一接口；首页给一个直接开播的入口，不必绕到漫游页。
   page.sections.unshift({ title: host.t("Guess You Like"), stations: [{ id: "personal-fm", name: host.t("Guess You Like") }] });
+  // 音乐基因单独一块，不依赖是否播放过；点进去看常听歌手和人格画像。
+  page.sections.unshift({ title: host.t("Music Gene"), links: [{ title: host.t("Music Gene"), subtitle: host.t("Your listening profile"), page: "gene" }] });
   // 听歌记录直接放在首页，不必再从侧栏进入；更多时间范围交给 stats 页。
   try {
     const tracks = (await statsTracks(0)).slice(0, 5);
@@ -562,6 +564,7 @@ export async function browse({ page }) {
   if (page === "hot") return hotSearch();
   if (page.startsWith("search:")) return hotSearchResults(page.slice(7));
   if (page === "stats" || page.startsWith("stats:")) return listeningStats(page);
+  if (page === "gene" || page.startsWith("gene:")) return musicGene(page);
   return qqBrowse.browse({ page });
 }
 
@@ -648,6 +651,44 @@ async function statsTracks(days) {
     else byTrack.set(track.id, { ...track, playCount: count });
   }
   return [...byTrack.values()].sort((a, b) => b.playCount - a.playCount).slice(0, 100);
+}
+
+// 音乐基因：官方按时间范围给出本人常听歌手，另有一个人格画像卡片。
+// 两种数据都只属于当前登录账号，未登录时不给页面。
+async function musicGene(page) {
+  const title = host.t("Music Gene");
+  if (!qqReadSession()) return { title, sections: [{ empty: host.t("Sign in to see your music gene") }] };
+  const ranges = [
+    { key: "", show: 25, name: "All Time" },
+    { key: "year", show: 23, name: "This Year" },
+    { key: "month", show: 26, name: "This Month" },
+    { key: "last-year", show: 24, name: "Last Year" },
+  ];
+  // page 形如 gene:year；不带范围时看全部时间。
+  const spec = page.startsWith("gene:") ? page.slice(5) : "";
+  const range = ranges.find(item => item.key === spec) || ranges[0];
+  const pageOf = item => item.key ? `gene:${item.key}` : "gene";
+  // 空字符串表示读当前登录账号本人；传加密 UIN 结果相同，省掉一次资料请求。
+  const detail = await rpc("music.recommend.UserProfileSettingSvr", "GetProfileReportDetail", { VisitAccount: "", ShowType: range.show });
+  const rows = detail?.Singer?.Singers;
+  if (rows != null && !Array.isArray(rows)) throw new Error("QQ Music: malformed singer report");
+  const artists = (rows || []).map(row => ({ id: row?.Mid || "", name: row?.Title || "", imageUrl: row?.ImgUrl || "" })).filter(artist => artist.id);
+  const sections = [{
+    title: host.t("Most Played Artists"),
+    filters: ranges.map(item => ({ title: host.t(item.name), page: pageOf(item), active: item.key === range.key })),
+    artists,
+    empty: host.t("No listening data for this period"),
+  }];
+  // 人格卡片是附加信息；没有画像数据时只显示歌手榜。
+  try {
+    const report = await rpc("music.recommend.UserProfileSettingSvr", "GetProfileReport", {});
+    const base = report?.Personality?.Base;
+    if (base?.TypeTitle) sections.unshift({
+      title: host.t("Music Personality"),
+      links: [{ title: `${base.TypeTitle} · ${base.Slogan || ""}`.trim(), subtitle: base.KeyWord || "", imageUrl: base.Pic || "", page: pageOf(range) }],
+    });
+  } catch { /* 画像接口失败不影响歌手榜。 */ }
+  return { title, sections };
 }
 
 export const comments = qqBrowse.comments;

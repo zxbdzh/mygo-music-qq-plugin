@@ -663,9 +663,59 @@ test('home lists listening records first when signed in', async () => {
     assert.equal(page.sections[0].title, 'Listening Records');
     assert.equal(page.sections[0].morePage, 'stats');
     assert.deepEqual(page.sections[0].tracks.map(t => t.id), ['a']);
-    // 猜你喜欢是直接开播的入口，接的是私人电台同一条连续播放。
-    assert.equal(page.sections[1].title, 'Guess You Like');
-    assert.deepEqual(page.sections[1].stations.map(s => s.id), ['personal-fm']);
+    // 音乐基因与猜你喜欢排在听歌记录之后。
+    assert.equal(page.sections[1].title, 'Music Gene');
+    assert.deepEqual(page.sections[1].links.map(l => l.page), ['gene']);
+    assert.equal(page.sections[2].title, 'Guess You Like');
+    assert.deepEqual(page.sections[2].stations.map(s => s.id), ['personal-fm']);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;
+  }
+});
+
+// 音乐基因按时间范围给出常听歌手，并附人格卡片；未登录只提示登录。
+test('music gene lists artists by range and the personality card', async () => {
+  const realFetch = globalThis.fetch;
+  const realHost = globalThis.host;
+  globalThis.host = { ...realHost, storage: { get: key => key === 'qqmusic.auth.v1' ? signed : null, set() {}, remove() {} }, t: s => s };
+  globalThis.fetch = async (url, init) => {
+    const { method, param } = JSON.parse(init.body).req_0;
+    if (method === 'GetProfileReportDetail') {
+      assert.equal(param.VisitAccount, '');
+      const singers = param.ShowType === 24
+        ? [{ Mid: 's9', Title: 'Last Year Singer', ImgUrl: '' }]
+        : [{ Mid: 's1', Title: 'A', ImgUrl: '' }, { Mid: 's2', Title: 'B', ImgUrl: '' }, { Mid: '', Title: 'bad' }];
+      return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data: { Singer: { Singers: singers } } } }));
+    }
+    assert.equal(method, 'GetProfileReport');
+    return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data: { Personality: { Base: { TypeTitle: 'INTJ', Slogan: 'Slogan', KeyWord: 'Key', Pic: 'p.png' } } } } }));
+  };
+  try {
+    const page = await browse({ page: 'gene' });
+    assert.equal(page.sections[0].title, 'Music Personality');
+    assert.equal(page.sections[0].links[0].title, 'INTJ · Slogan');
+    assert.deepEqual(page.sections[1].artists.map(a => a.id), ['s1', 's2']);
+    assert.deepEqual(page.sections[1].filters.filter(f => f.active).map(f => f.page), ['gene']);
+
+    const lastYear = await browse({ page: 'gene:last-year' });
+    assert.deepEqual(lastYear.sections[1].artists.map(a => a.id), ['s9']);
+    assert.deepEqual(lastYear.sections[1].filters.filter(f => f.active).map(f => f.page), ['gene:last-year']);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;
+  }
+});
+
+// 未登录时音乐基因只提示登录，不请求画像接口。
+test('music gene asks for sign in', async () => {
+  const realFetch = globalThis.fetch;
+  const realHost = globalThis.host;
+  globalThis.host = { ...realHost, storage: { get: () => null, set() {}, remove() {} }, t: s => s };
+  globalThis.fetch = async () => { throw new Error('should not request'); };
+  try {
+    const page = await browse({ page: 'gene' });
+    assert.equal(page.sections[0].empty, 'Sign in to see your music gene');
   } finally {
     globalThis.fetch = realFetch;
     if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;

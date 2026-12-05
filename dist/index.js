@@ -14994,6 +14994,7 @@ async function home() {
     console.warn(`QQ Music recommendations: ${error.message}`);
   }
   page.sections.unshift({ title: host.t("Guess You Like"), stations: [{ id: "personal-fm", name: host.t("Guess You Like") }] });
+  page.sections.unshift({ title: host.t("Music Gene"), links: [{ title: host.t("Music Gene"), subtitle: host.t("Your listening profile"), page: "gene" }] });
   try {
     const tracks = (await statsTracks(0)).slice(0, 5);
     if (tracks.length) page.sections.unshift({ title: host.t("Listening Records"), tracks, morePage: "stats" });
@@ -15006,6 +15007,7 @@ async function browse({ page }) {
   if (page === "hot") return hotSearch();
   if (page.startsWith("search:")) return hotSearchResults(page.slice(7));
   if (page === "stats" || page.startsWith("stats:")) return listeningStats(page);
+  if (page === "gene" || page.startsWith("gene:")) return musicGene(page);
   return qqBrowse.browse({ page });
 }
 async function hotSearch() {
@@ -15077,6 +15079,39 @@ async function statsTracks(days) {
     else byTrack.set(track.id, { ...track, playCount: count });
   }
   return [...byTrack.values()].sort((a, b) => b.playCount - a.playCount).slice(0, 100);
+}
+async function musicGene(page) {
+  const title = host.t("Music Gene");
+  if (!qqReadSession()) return { title, sections: [{ empty: host.t("Sign in to see your music gene") }] };
+  const ranges = [
+    { key: "", show: 25, name: "All Time" },
+    { key: "year", show: 23, name: "This Year" },
+    { key: "month", show: 26, name: "This Month" },
+    { key: "last-year", show: 24, name: "Last Year" }
+  ];
+  const spec = page.startsWith("gene:") ? page.slice(5) : "";
+  const range = ranges.find((item) => item.key === spec) || ranges[0];
+  const pageOf = (item) => item.key ? `gene:${item.key}` : "gene";
+  const detail = await rpc("music.recommend.UserProfileSettingSvr", "GetProfileReportDetail", { VisitAccount: "", ShowType: range.show });
+  const rows = detail?.Singer?.Singers;
+  if (rows != null && !Array.isArray(rows)) throw new Error("QQ Music: malformed singer report");
+  const artists = (rows || []).map((row) => ({ id: row?.Mid || "", name: row?.Title || "", imageUrl: row?.ImgUrl || "" })).filter((artist2) => artist2.id);
+  const sections = [{
+    title: host.t("Most Played Artists"),
+    filters: ranges.map((item) => ({ title: host.t(item.name), page: pageOf(item), active: item.key === range.key })),
+    artists,
+    empty: host.t("No listening data for this period")
+  }];
+  try {
+    const report = await rpc("music.recommend.UserProfileSettingSvr", "GetProfileReport", {});
+    const base = report?.Personality?.Base;
+    if (base?.TypeTitle) sections.unshift({
+      title: host.t("Music Personality"),
+      links: [{ title: `${base.TypeTitle} \xB7 ${base.Slogan || ""}`.trim(), subtitle: base.KeyWord || "", imageUrl: base.Pic || "", page: pageOf(range) }]
+    });
+  } catch {
+  }
+  return { title, sections };
 }
 var comments = qqBrowse.comments;
 function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, qqAuthCgi, cgi: cgi2, trackOf: trackOf2, storage = null, rpc: rpcFn = rpc, fetch: fetchProfile = globalThis.fetch }) {
