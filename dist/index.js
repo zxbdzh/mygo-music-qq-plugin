@@ -15093,7 +15093,12 @@ async function musicGene(page) {
   const spec = page.startsWith("gene:") ? page.slice(5) : "";
   const range = ranges.find((item) => item.key === spec) || ranges[0];
   const pageOf = (item) => item.key ? `gene:${item.key}` : "gene";
-  const detail = await rpc("music.recommend.UserProfileSettingSvr", "GetProfileReportDetail", { VisitAccount: "", ShowType: range.show });
+  const [detail, report, songs] = await Promise.all([
+    // 空字符串表示读当前登录账号本人；传加密 UIN 结果相同，省掉一次资料请求。
+    rpc("music.recommend.UserProfileSettingSvr", "GetProfileReportDetail", { VisitAccount: "", ShowType: range.show }),
+    rpc("music.recommend.UserProfileSettingSvr", "GetProfileReport", {}).catch(() => null),
+    statsTracks(0).catch(() => [])
+  ]);
   const rows = detail?.Singer?.Singers;
   if (rows != null && !Array.isArray(rows)) throw new Error("QQ Music: malformed singer report");
   const links = (rows || []).map((row) => {
@@ -15109,15 +15114,15 @@ async function musicGene(page) {
     columns: 6,
     empty: host.t("No listening data for this period")
   }];
-  try {
-    const report = await rpc("music.recommend.UserProfileSettingSvr", "GetProfileReport", {});
-    const base = report?.Personality?.Base;
-    if (base?.TypeTitle) sections.unshift({
-      title: host.t("Music Personality"),
-      links: [{ title: `${base.TypeTitle} \xB7 ${base.Slogan || ""}`.trim(), page: pageOf(range) }]
-    });
-  } catch {
-  }
+  const profile = [];
+  const personality = report?.Personality?.Base;
+  if (personality?.TypeTitle) profile.push({ title: `${personality.TypeTitle} \xB7 ${personality.Slogan || ""}`.trim(), page: pageOf(range) });
+  const ages = report?.Ages;
+  const age = (Array.isArray(ages) ? ages[0] : ages)?.Base;
+  if (age?.TypeTitle) profile.push({ title: `${host.t("Music Age")} ${age.TypeTitle} \xB7 ${age.Slogan || ""}`.trim(), page: pageOf(range) });
+  if (profile.length) sections.unshift({ title: host.t("Music Profile"), links: profile });
+  const top = (songs || []).slice(0, 10);
+  if (top.length) sections.push({ title: host.t("Most Played Songs"), tracks: top });
   return { title, sections };
 }
 async function artistBrowse(id) {

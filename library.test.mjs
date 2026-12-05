@@ -688,17 +688,24 @@ test('music gene lists artists by range and the personality card', async () => {
         : [{ Mid: 's1', Title: 'A', ImgUrl: '', Num: 10 }, { Mid: 's2', Title: 'B', ImgUrl: '' }, { Mid: '', Title: 'bad' }];
       return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data: { Singer: { Singers: singers } } } }));
     }
-    assert.equal(method, 'GetProfileReport');
-    return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data: { Personality: { Base: { TypeTitle: 'INTJ', Slogan: 'Slogan', KeyWord: 'Key', Pic: 'p.png' } } } } }));
+    if (method === 'GetProfileReport') {
+      return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data: { Personality: { Base: { TypeTitle: 'INTJ', Slogan: 'Slogan', KeyWord: 'Key', Pic: 'p.png' } }, Ages: [{ Base: { TypeTitle: '14', Slogan: 'Age slogan' } }] } } }));
+    }
+    assert.equal(method, 'GetPlayRecentlyInfo');
+    return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data: { data: { songList: [{ track: { mid: 'song1', name: 'Song', singer: [] }, lastTime: Math.floor(Date.now() / 1000), listenCnt: 6 }] } } } }));
   };
   try {
     const page = await browse({ page: 'gene' });
-    assert.equal(page.sections[0].title, 'Music Personality');
-    assert.equal(page.sections[0].links[0].title, 'INTJ · Slogan');
+    // 画像排在最前：人格和音乐年龄各一张文字卡。
+    assert.equal(page.sections[0].title, 'Music Profile');
+    assert.deepEqual(page.sections[0].links.map(l => l.title), ['INTJ · Slogan', 'Music Age 14 · Age slogan']);
     assert.deepEqual(page.sections[1].links.map(l => l.page), ['artist:s1', 'artist:s2']);
     assert.equal(page.sections[1].links[0].subtitle, '10 plays');
     assert.equal(page.sections[1].columns, 6);
     assert.deepEqual(page.sections[1].filters.filter(f => f.active).map(f => f.page), ['gene']);
+    // 播放记录聚合成常听歌曲，排在歌手榜之后。
+    assert.equal(page.sections[2].title, 'Most Played Songs');
+    assert.deepEqual(page.sections[2].tracks.map(t => [t.id, t.playCount]), [['song1', 6]]);
 
     const lastYear = await browse({ page: 'gene:last-year' });
     assert.deepEqual(lastYear.sections[1].links.map(l => l.page), ['artist:s9']);

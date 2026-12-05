@@ -654,8 +654,8 @@ async function statsTracks(days) {
   return [...byTrack.values()].sort((a, b) => b.playCount - a.playCount).slice(0, 100);
 }
 
-// 音乐基因：官方按时间范围给出本人常听歌手，另有一个人格画像卡片。
-// 两种数据都只属于当前登录账号，未登录时不给页面。
+// 音乐基因：常听歌手按时间范围切换，画像和常听歌曲来自账号的听歌统计。
+// 数据只属于当前登录账号，未登录时不给页面。
 async function musicGene(page) {
   const title = host.t("Music Gene");
   if (!qqReadSession()) return { title, sections: [{ empty: host.t("Sign in to see your music gene") }] };
@@ -669,8 +669,13 @@ async function musicGene(page) {
   const spec = page.startsWith("gene:") ? page.slice(5) : "";
   const range = ranges.find(item => item.key === spec) || ranges[0];
   const pageOf = item => item.key ? `gene:${item.key}` : "gene";
-  // 空字符串表示读当前登录账号本人；传加密 UIN 结果相同，省掉一次资料请求。
-  const detail = await rpc("music.recommend.UserProfileSettingSvr", "GetProfileReportDetail", { VisitAccount: "", ShowType: range.show });
+  // 三个接口互不依赖；画像或播放记录失败时只少对应区块，不影响歌手榜。
+  const [detail, report, songs] = await Promise.all([
+    // 空字符串表示读当前登录账号本人；传加密 UIN 结果相同，省掉一次资料请求。
+    rpc("music.recommend.UserProfileSettingSvr", "GetProfileReportDetail", { VisitAccount: "", ShowType: range.show }),
+    rpc("music.recommend.UserProfileSettingSvr", "GetProfileReport", {}).catch(() => null),
+    statsTracks(0).catch(() => []),
+  ]);
   const rows = detail?.Singer?.Singers;
   if (rows != null && !Array.isArray(rows)) throw new Error("QQ Music: malformed singer report");
   // 用带封面的链接卡而不是头像网格：一行能排更多，还能把播放次数写在名字下面。
@@ -687,15 +692,18 @@ async function musicGene(page) {
     columns: 6,
     empty: host.t("No listening data for this period"),
   }];
-  // 人格卡片是附加信息；没有画像数据时只显示歌手榜。图片是竖幅插画，放进方形卡片会被裁掉，只用文字。
-  try {
-    const report = await rpc("music.recommend.UserProfileSettingSvr", "GetProfileReport", {});
-    const base = report?.Personality?.Base;
-    if (base?.TypeTitle) sections.unshift({
-      title: host.t("Music Personality"),
-      links: [{ title: `${base.TypeTitle} · ${base.Slogan || ""}`.trim(), page: pageOf(range) }],
-    });
-  } catch { /* 画像接口失败不影响歌手榜。 */ }
+  // 画像卡片是附加信息；图片是竖幅插画，放进方形卡片会被裁掉，只用文字。
+  const profile = [];
+  const personality = report?.Personality?.Base;
+  if (personality?.TypeTitle) profile.push({ title: `${personality.TypeTitle} · ${personality.Slogan || ""}`.trim(), page: pageOf(range) });
+  // Ages 有时是数组有时是对象，取第一张卡片。
+  const ages = report?.Ages;
+  const age = (Array.isArray(ages) ? ages[0] : ages)?.Base;
+  if (age?.TypeTitle) profile.push({ title: `${host.t("Music Age")} ${age.TypeTitle} · ${age.Slogan || ""}`.trim(), page: pageOf(range) });
+  if (profile.length) sections.unshift({ title: host.t("Music Profile"), links: profile });
+  // 播放记录只覆盖最近的 2500 条，和上面的时间范围无关，单独标注为“常听歌曲”。
+  const top = (songs || []).slice(0, 10);
+  if (top.length) sections.push({ title: host.t("Most Played Songs"), tracks: top });
   return { title, sections };
 }
 
