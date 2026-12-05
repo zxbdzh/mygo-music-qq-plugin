@@ -658,8 +658,9 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     if (kind === 'album') {
       mid(id);
       const data = await rpcFn('music.musichallAlbum.AlbumInfoServer', 'GetAlbumDetail', { albumMId: id });
-      const album = data?.album || data;
-      const n = Number(album?.id ?? album?.albumID);
+      // 线上返回把数字 ID 放在 basicInfo.albumID；兼容旧的 album/id 结构。
+      const info = data?.basicInfo || data?.album || data;
+      const n = Number(info?.albumID ?? info?.id);
       if (!Number.isSafeInteger(n) || n <= 0) throw new Error('QQ Music album ID is unavailable');
       return { type: 2, id: n };
     }

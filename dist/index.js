@@ -15103,8 +15103,8 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     if (kind === "album") {
       mid(id);
       const data = await rpcFn("music.musichallAlbum.AlbumInfoServer", "GetAlbumDetail", { albumMId: id });
-      const album2 = data?.album || data;
-      const n = Number(album2?.id ?? album2?.albumID);
+      const info = data?.basicInfo || data?.album || data;
+      const n = Number(info?.albumID ?? info?.id);
       if (!Number.isSafeInteger(n) || n <= 0) throw new Error("QQ Music album ID is unavailable");
       return { type: 2, id: n };
     }
