@@ -597,6 +597,85 @@ test('hotSearches returns searchable words', async () => {
   }
 });
 
+// 听歌排行按最近播放记录聚合：时间窗过滤、按次数排序。
+test('listening stats filter play records by time and rank by count', async () => {
+  const realFetch = globalThis.fetch;
+  const realHost = globalThis.host;
+  const now = Date.now();
+  const at = days => Math.floor((now - days * 86400000) / 1000); // 接口给秒级时间戳
+  globalThis.host = {
+    ...realHost,
+    storage: { get: key => key === 'qqmusic.auth.v1' ? signed : null, set() {}, remove() {} },
+    t: s => s,
+  };
+  globalThis.fetch = async (url, init) => {
+    const { method } = JSON.parse(init.body).req_0;
+    assert.equal(method, 'GetPlayRecentlyInfo');
+    const data = { data: { songList: [
+      { track: { mid: 'a', name: 'A', singer: [] }, lastTime: at(1), listenCnt: 3 },
+      { track: { mid: 'b', name: 'B', singer: [] }, lastTime: at(2), listenCnt: 9 },
+      { track: { mid: 'c', name: 'C', singer: [] }, lastTime: at(40), listenCnt: 20 },
+    ] } };
+    return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data } }));
+  };
+  try {
+    const week = await browse({ page: 'stats:7' });
+    assert.deepEqual(week.sections[0].tracks.map(t => [t.id, t.playCount]), [['b', 9], ['a', 3]]);
+    assert.deepEqual(week.sections[0].filters.filter(f => f.active).map(f => f.page), ['stats:7']);
+
+    const all = await browse({ page: 'stats:0' });
+    assert.deepEqual(all.sections[0].tracks.map(t => t.id), ['c', 'b', 'a']);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;
+  }
+});
+
+// 登录后首页最先给出听歌记录，完整排行交给 stats 页。
+test('home lists listening records first when signed in', async () => {
+  const realFetch = globalThis.fetch;
+  const realHost = globalThis.host;
+  globalThis.host = { ...realHost, storage: { get: key => key === 'qqmusic.auth.v1' ? signed : null, set() {}, remove() {} }, t: s => s };
+  globalThis.fetch = async (url, init) => {
+    const { method } = JSON.parse(init.body).req_0;
+    const data = {
+      GetRecommendFeed: { List: [] },
+      GetAll: { group: [] },
+      get_new_album_info: { albums: [] },
+      get_new_song_info: { songlist: [] },
+      get_recommend_feed: { retcode: 0, v_shelf: [] },
+      GetPlayRecentlyInfo: { data: { songList: [
+        { track: { mid: 'a', name: 'A', singer: [] }, lastTime: Math.floor(Date.now() / 1000), listenCnt: 4 },
+      ] } },
+    }[method];
+    return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data } }));
+  };
+  try {
+    const page = await home();
+    assert.equal(page.sections[0].title, 'Listening Records');
+    assert.equal(page.sections[0].morePage, 'stats');
+    assert.deepEqual(page.sections[0].tracks.map(t => t.id), ['a']);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;
+  }
+});
+
+// 未登录时听歌排行只提示登录，不请求播放记录。
+test('listening stats ask for sign in', async () => {
+  const realFetch = globalThis.fetch;
+  const realHost = globalThis.host;
+  globalThis.host = { ...realHost, storage: { get: () => null, set() {}, remove() {} }, t: s => s };
+  globalThis.fetch = async () => { throw new Error('should not request'); };
+  try {
+    const page = await browse({ page: 'stats:7' });
+    assert.equal(page.sections[0].empty, 'Sign in to see your listening stats');
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;
+  }
+});
+
 // 热搜词和热搜结果都是插件自己的浏览页，按 page 前缀分发。
 test('browse serves hot search and its results', async () => {
   const realFetch = globalThis.fetch;

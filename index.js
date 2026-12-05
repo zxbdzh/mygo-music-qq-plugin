@@ -547,11 +547,19 @@ export async function home() {
   } catch (error) {
     console.warn(`QQ Music recommendations: ${error.message}`);
   }
+  // 听歌记录直接放在首页，不必再从侧栏进入；更多时间范围交给 stats 页。
+  try {
+    const tracks = (await statsTracks(0)).slice(0, 5);
+    if (tracks.length) page.sections.unshift({ title: host.t("Listening Records"), tracks, morePage: "stats" });
+  } catch (error) {
+    console.warn(`QQ Music listening records: ${error.message}`);
+  }
   return page;
 }
 export async function browse({ page }) {
   if (page === "hot") return hotSearch();
   if (page.startsWith("search:")) return hotSearchResults(page.slice(7));
+  if (page === "stats" || page.startsWith("stats:")) return listeningStats(page);
   return qqBrowse.browse({ page });
 }
 
@@ -586,6 +594,58 @@ async function hotSearchResults(encoded) {
   } catch {
     return { title: query, sections: [{ empty: host.t("Search is unavailable; try again later") }] };
   }
+}
+
+// 听歌排行：QQ 没有公开的官方周/全部排行接口，这里用账号最近播放记录
+// 按最后播放时间筛选、按播放次数排序，得到近似排行。
+const statsRanges = [
+  { days: 7, name: "Last 7 Days" },
+  { days: 30, name: "Last 30 Days" },
+  { days: 90, name: "Last 3 Months" },
+  { days: 0, name: "All Time" },
+];
+
+async function listeningStats(page) {
+  const title = host.t("Listening Stats");
+  if (!qqReadSession()) return { title, sections: [{ empty: host.t("Sign in to see your listening stats") }] };
+  // page 形如 stats:7；默认看全部时间，因为 QQ 播放记录可能停在很久以前。
+  const spec = page.startsWith("stats:") ? page.slice(6) : "";
+  const days = spec === "" ? 0 : Number(spec);
+  if (!statsRanges.some(range => range.days === days)) throw new Error("Invalid range");
+  return {
+    title,
+    sections: [{
+      title: host.t("Listening Stats"),
+      filters: statsRanges.map(range => ({ title: host.t(range.name), page: `stats:${range.days}`, active: range.days === days })),
+      tracks: await statsTracks(days),
+      empty: host.t("No plays in this period"),
+    }],
+  };
+}
+
+// statsTracks 按最近播放时间和播放次数排出近似排行，days 为 0 表示全部时间。
+async function statsTracks(days) {
+  const from = days ? Date.now() - days * 86400000 : 0;
+  // 2500 是接口能给的最近记录窗口，不是完整历史；排序次数也只在这个窗口内。
+  const data = await rpc("music.musicasset.PlayRecentlyRead", "GetPlayRecentlyInfo", { requestCnt: 2500, type: 2, updateTime: 0, lastTime: 0 });
+  const rows = data?.data?.songList;
+  if (!Array.isArray(rows)) throw new Error("QQ Music: malformed play records");
+  const byTrack = new Map();
+  for (const row of rows) {
+    const t = row?.track;
+    const raw = Number(row?.lastTime);
+    if (!t || !Number.isFinite(raw) || raw <= 0) continue;
+    // lastTime 通常是秒级时间戳，兼容个别响应给毫秒的情况。
+    const at = raw > 1e12 ? raw : raw * 1000;
+    if (from && at < from) continue;
+    const track = trackOf(t);
+    if (!track.id) continue;
+    const count = Number(row.listenCnt) || 1;
+    const prev = byTrack.get(track.id);
+    if (prev) prev.playCount += count;
+    else byTrack.set(track.id, { ...track, playCount: count });
+  }
+  return [...byTrack.values()].sort((a, b) => b.playCount - a.playCount).slice(0, 100);
 }
 
 export const comments = qqBrowse.comments;

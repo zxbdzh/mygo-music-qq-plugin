@@ -14993,11 +14993,18 @@ async function home() {
   } catch (error) {
     console.warn(`QQ Music recommendations: ${error.message}`);
   }
+  try {
+    const tracks = (await statsTracks(0)).slice(0, 5);
+    if (tracks.length) page.sections.unshift({ title: host.t("Listening Records"), tracks, morePage: "stats" });
+  } catch (error) {
+    console.warn(`QQ Music listening records: ${error.message}`);
+  }
   return page;
 }
 async function browse({ page }) {
   if (page === "hot") return hotSearch();
   if (page.startsWith("search:")) return hotSearchResults(page.slice(7));
+  if (page === "stats" || page.startsWith("stats:")) return listeningStats(page);
   return qqBrowse.browse({ page });
 }
 async function hotSearch() {
@@ -15026,6 +15033,49 @@ async function hotSearchResults(encoded) {
   } catch {
     return { title: query3, sections: [{ empty: host.t("Search is unavailable; try again later") }] };
   }
+}
+var statsRanges = [
+  { days: 7, name: "Last 7 Days" },
+  { days: 30, name: "Last 30 Days" },
+  { days: 90, name: "Last 3 Months" },
+  { days: 0, name: "All Time" }
+];
+async function listeningStats(page) {
+  const title = host.t("Listening Stats");
+  if (!qqReadSession()) return { title, sections: [{ empty: host.t("Sign in to see your listening stats") }] };
+  const spec = page.startsWith("stats:") ? page.slice(6) : "";
+  const days = spec === "" ? 0 : Number(spec);
+  if (!statsRanges.some((range) => range.days === days)) throw new Error("Invalid range");
+  return {
+    title,
+    sections: [{
+      title: host.t("Listening Stats"),
+      filters: statsRanges.map((range) => ({ title: host.t(range.name), page: `stats:${range.days}`, active: range.days === days })),
+      tracks: await statsTracks(days),
+      empty: host.t("No plays in this period")
+    }]
+  };
+}
+async function statsTracks(days) {
+  const from = days ? Date.now() - days * 864e5 : 0;
+  const data = await rpc("music.musicasset.PlayRecentlyRead", "GetPlayRecentlyInfo", { requestCnt: 2500, type: 2, updateTime: 0, lastTime: 0 });
+  const rows = data?.data?.songList;
+  if (!Array.isArray(rows)) throw new Error("QQ Music: malformed play records");
+  const byTrack = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const t = row?.track;
+    const raw = Number(row?.lastTime);
+    if (!t || !Number.isFinite(raw) || raw <= 0) continue;
+    const at = raw > 1e12 ? raw : raw * 1e3;
+    if (from && at < from) continue;
+    const track = trackOf(t);
+    if (!track.id) continue;
+    const count = Number(row.listenCnt) || 1;
+    const prev = byTrack.get(track.id);
+    if (prev) prev.playCount += count;
+    else byTrack.set(track.id, { ...track, playCount: count });
+  }
+  return [...byTrack.values()].sort((a, b) => b.playCount - a.playCount).slice(0, 100);
 }
 var comments = qqBrowse.comments;
 function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, qqAuthCgi, cgi: cgi2, trackOf: trackOf2, storage = null, rpc: rpcFn = rpc, fetch: fetchProfile = globalThis.fetch }) {
