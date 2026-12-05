@@ -14868,7 +14868,10 @@ function createBrowse({ rpc: rpc2, cgi: cgi2, trackOf: trackOf2, t = (value) => 
   }
   async function home2() {
     const [featured, ranking] = await Promise.all([featuredPlaylists(), charts()]);
-    return { title: t("QQ Music"), sections: [{ title: t("Featured Playlists"), playlists: featured }, { title: t("Charts"), playlists: ranking }] };
+    return { title: t("QQ Music"), sections: [
+      { title: t("Featured Playlists"), playlists: featured, oneRow: true, morePage: "playlists" },
+      { title: t("Charts"), playlists: ranking, oneRow: true, morePage: "charts" }
+    ] };
   }
   async function browse2({ page }) {
     if (page === "playlists") return { title: t("Featured Playlists"), sections: [{ playlists: await featuredPlaylists() }] };
@@ -14967,13 +14970,13 @@ async function home() {
   try {
     const data = await rpc("newalbum.NewAlbumServer", "get_new_album_info", { area: 1, num: 12, start: 0 }, { ct: 24, cv: 0 });
     const albums = (data?.albums || []).map(albumOf).filter((album2) => album2.id);
-    if (albums.length) page.sections.push({ title: host.t("New Albums"), albums });
+    if (albums.length) page.sections.push({ title: host.t("New Albums"), albums, oneRow: true });
   } catch (error) {
     console.warn(`QQ Music new albums: ${error.message}`);
   }
   try {
     const data = await rpc("newsong.NewSongServer", "get_new_song_info", { type: 5 }, { ct: 24, cv: 0 });
-    const tracks = (data?.songlist || []).map(trackOf).filter((track) => track.id);
+    const tracks = (data?.songlist || []).map(trackOf).filter((track) => track.id).slice(0, 8);
     if (tracks.length) page.sections.push({ title: host.t("New Songs"), tracks });
   } catch (error) {
     console.warn(`QQ Music new songs: ${error.message}`);
@@ -14985,31 +14988,16 @@ async function home() {
     const feed = await rpc("music.recommend.RecommendFeed", "get_recommend_feed", { direction: 0, page: 1, s_num: 0, v_cache: [] }, comm2);
     if (feed.retcode !== 0 || !Array.isArray(feed.v_shelf)) throw new Error("QQ Music: malformed personal recommendations");
     const cards = feed.v_shelf.flatMap((shelf) => shelf.v_niche || []).flatMap((niche) => niche.v_card || []);
-    const playlists2 = recommendedPlaylists(cards);
-    if (playlists2.length) page.sections.unshift({ title: host.t("Recommended for You"), playlists: playlists2 });
+    const playlists2 = recommendedPlaylists(cards).slice(0, 12);
+    if (playlists2.length) page.sections.unshift({ title: host.t("Recommended for You"), playlists: playlists2, oneRow: true });
   } catch (error) {
     console.warn(`QQ Music recommendations: ${error.message}`);
   }
   return page;
 }
-var singerAreas = [
-  { id: -100, name: "All" },
-  { id: 200, name: "Mainland" },
-  { id: 2, name: "HK/Taiwan" },
-  { id: 5, name: "Western" },
-  { id: 3, name: "Korea" },
-  { id: 4, name: "Japan" }
-];
-var singerSexes = [
-  { id: -100, name: "All" },
-  { id: 0, name: "Male" },
-  { id: 1, name: "Female" },
-  { id: 2, name: "Group" }
-];
 async function browse({ page }) {
   if (page === "hot") return hotSearch();
   if (page.startsWith("search:")) return hotSearchResults(page.slice(7));
-  if (page === "singers" || page.startsWith("singers:")) return singerList(page);
   return qqBrowse.browse({ page });
 }
 async function hotSearch() {
@@ -15024,6 +15012,12 @@ async function hotSearch() {
   }));
   return { title: host.t("Hot Search"), sections: [{ title: host.t("Hot Search"), links }] };
 }
+async function hotSearches() {
+  const data = await rpc("music.musicsearch.HotkeyService", "GetHotkeyForQQMusicMobile", { search_id: String(Date.now()) }, { ct: 24, cv: 0 });
+  const items = data?.vec_hotkey;
+  if (!Array.isArray(items)) throw new Error("QQ Music: malformed hot search");
+  return items.filter((item) => item?.query).map((item) => item.title || item.query);
+}
 async function hotSearchResults(encoded) {
   const query3 = decodeURIComponent(encoded);
   try {
@@ -15032,23 +15026,6 @@ async function hotSearchResults(encoded) {
   } catch {
     return { title: query3, sections: [{ empty: host.t("Search is unavailable; try again later") }] };
   }
-}
-async function singerList(page) {
-  const parts = page.split(":");
-  const at = parts[1] === "a" || parts[1] === "s" ? 2 : 1;
-  const area = singerAreas.some((item) => String(item.id) === parts[at]) ? Number(parts[at]) : -100;
-  const sex = singerSexes.some((item) => String(item.id) === parts[at + 1]) ? Number(parts[at + 1]) : -100;
-  const pageNo = Math.max(1, Number(parts[at + 2]) || 1);
-  const num = 80;
-  const data = await rpc("music.musichallSinger.SingerList", "GetSingerListIndex", { area, sex, genre: -100, index: -100, sin: (pageNo - 1) * num, num }, { ct: 24, cv: 0 });
-  const artists = (data?.singerlist || []).map(artistOf).filter((item) => item.id);
-  const total = Number(data?.total);
-  const filters = [
-    ...singerAreas.map((item) => ({ title: host.t(item.name), page: `singers:a:${item.id}:${sex}:1`, active: item.id === area })),
-    ...singerSexes.map((item) => ({ title: host.t(item.name), page: `singers:s:${area}:${item.id}:1`, active: item.id === sex }))
-  ];
-  const more = Number.isFinite(total) && pageNo * num < total ? `singers:a:${area}:${sex}:${pageNo + 1}` : "";
-  return { title: host.t("Singers"), sections: [{ title: host.t("Singers"), filters, artists, morePage: more, empty: host.t("No singers") }] };
 }
 var comments = qqBrowse.comments;
 function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, qqAuthCgi, cgi: cgi2, trackOf: trackOf2, storage = null, rpc: rpcFn = rpc, fetch: fetchProfile = globalThis.fetch }) {
@@ -16334,6 +16311,7 @@ export {
   decodeQRC,
   deletePlaylist,
   home,
+  hotSearches,
   isLiked,
   like,
   likeComment,
