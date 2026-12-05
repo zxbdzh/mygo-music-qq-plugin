@@ -899,15 +899,29 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
 
   // 官方播放上报只认数字歌曲 ID，且两个通道都不签名、不需要 Cookie。
   // 上报失败一律吞掉：播放器把错误当成播放出问题会去恢复。
+  // 同一 MID 的数字 ID 不会变，开播和结束各查一次会白白多一次请求。
+  const songIDs = new Map();
   async function reportSongID(id) {
     const s = await account();
-    return { s, numeric: await songID(s, id) };
+    const key = String(id || '');
+    let numeric = songIDs.get(key);
+    if (!numeric) {
+      numeric = await songID(s, key);
+      songIDs.set(key, numeric);
+    }
+    return { s, numeric };
   }
   async function played({ id }) {
     // 先记历史再上报：上报失败也要留下记录。
     rememberRecent(String(id || ''));
     try {
       const { s, numeric } = await reportSongID(id);
+      // 云端“最近播放”只由这个私有写接口维护；stat6 的两个埋点只统计播放量。
+      try {
+        await call(s, 'music.musicasset.PlayRecentlyWrite', 'ReportPlayRecentlyInfo', {
+          data: [{ id: String(numeric), lastTime: Math.floor(Date.now() / 1000), listenCnt: 1, type: 2 }],
+        });
+      } catch { /* 记录失败不影响播放，也不影响下面的播放量埋点。 */ }
       const body = {
         common: { _appid: 'qqmusic', _uid: s.musicid, _platform: 11, _account_source: '0', _channelid: '', _os: 'pc', _app: 'pc', _opertime: Math.floor(Date.now() / 1000), _network_type: '' },
         items: [{ cmd: '25', int1: 3, str1: '', int2: numeric, str2: 'PC', int3: 0, str3: 'other', int4: 0, str5: '', str6: reportTrace(), str7: '', str8: '', str9: '', str10: '' }],

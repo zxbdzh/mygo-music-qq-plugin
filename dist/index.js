@@ -15301,14 +15301,27 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     const failed = Array.isArray(data?.v_failedPlaylistId) ? data.v_failedPlaylistId.map(String) : [];
     if (Number(data?.result) !== 0 || failed.includes(String(n))) throw new Error("QQ Music did not confirm playlist saved state");
   }
+  const songIDs = /* @__PURE__ */ new Map();
   async function reportSongID(id) {
     const s = await account2();
-    return { s, numeric: await songID(s, id) };
+    const key = String(id || "");
+    let numeric = songIDs.get(key);
+    if (!numeric) {
+      numeric = await songID(s, key);
+      songIDs.set(key, numeric);
+    }
+    return { s, numeric };
   }
   async function played2({ id }) {
     rememberRecent(String(id || ""));
     try {
       const { s, numeric } = await reportSongID(id);
+      try {
+        await call(s, "music.musicasset.PlayRecentlyWrite", "ReportPlayRecentlyInfo", {
+          data: [{ id: String(numeric), lastTime: Math.floor(Date.now() / 1e3), listenCnt: 1, type: 2 }]
+        });
+      } catch {
+      }
       const body = {
         common: { _appid: "qqmusic", _uid: s.musicid, _platform: 11, _account_source: "0", _channelid: "", _os: "pc", _app: "pc", _opertime: Math.floor(Date.now() / 1e3), _network_type: "" },
         items: [{ cmd: "25", int1: 3, str1: "", int2: numeric, str2: "PC", int3: 0, str3: "other", int4: 0, str5: "", str6: reportTrace(), str7: "", str8: "", str9: "", str10: "" }]

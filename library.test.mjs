@@ -312,15 +312,21 @@ test('similar reports sign-in for signed-out or expired sessions and surfaces re
   await assert.rejects(broken.similar({ id: 'song1' }), /HTTP 503/);
 });
 
-// 播放上报走官方两个免签名通道，都只认数字歌曲 ID；失败静默，不打断播放。
+// 播放上报：最近播放走私有写接口，播放量和时长走官方两个免签名通道，都只认数字歌曲 ID。
 test('played and stopped report the play count and the play time beacon', async () => {
   const requests = [];
-  const { lib } = setup(
-    method => { assert.equal(method, 'get_song_detail_yqq'); return { track_info: { mid: 'song1', id: 42 } }; },
+  const { lib, calls } = setup(
+    method => method === 'get_song_detail_yqq' ? { track_info: { mid: 'song1', id: 42 } } : { ret: 0 },
     signed,
     { fetch: async (url, init) => { requests.push({ url, init }); return new Response('GIF89a'); } },
   );
   await lib.played({ id: 'song1' });
+  // 云端最近播放由 PlayRecentlyWrite 写入，stat6 埋点本身不更新这个列表。
+  const write = calls.find(c => c.method === 'ReportPlayRecentlyInfo');
+  assert.equal(write.module, 'music.musicasset.PlayRecentlyWrite');
+  assert.equal(write.param.data[0].id, '42');
+  assert.equal(write.param.data[0].type, 2);
+  assert.ok(write.param.data[0].lastTime > 0);
   assert.equal(requests[0].url, 'https://stat6.y.qq.com/sdk/fcgi-bin/sdk.fcg');
   const body = JSON.parse(requests[0].init.body);
   assert.equal(body.items[0].cmd, '25');
@@ -334,6 +340,8 @@ test('played and stopped report the play count and the play time beacon', async 
   assert.match(requests[1].url, /Fplay_time=30/);
   assert.match(requests[1].url, /Fqq=10001/);
   assert.match(requests[1].url, /Fguid=[0-9a-f]{32}/);
+  // 开播和结束共用一次数字 ID 查询。
+  assert.equal(calls.filter(c => c.method === 'get_song_detail_yqq').length, 1);
 });
 
 // 官方只认数字歌曲 ID：歌曲详情拿不到，或没登录，就什么都不发。
