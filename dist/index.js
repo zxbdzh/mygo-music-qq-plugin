@@ -14971,7 +14971,25 @@ async function home() {
 }
 var browse = qqBrowse.browse;
 var comments = qqBrowse.comments;
-function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, qqAuthCgi, cgi: cgi2, trackOf: trackOf2, fetch: fetchProfile = globalThis.fetch }) {
+function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, qqAuthCgi, cgi: cgi2, trackOf: trackOf2, storage = null, rpc: rpcFn = rpc, fetch: fetchProfile = globalThis.fetch }) {
+  const recentKey = "qqmusic.recent.v1";
+  const recentLimit = 50;
+  const recentStore = storage || (typeof host !== "undefined" ? host.storage : null);
+  function recentIDs() {
+    try {
+      const raw = recentStore?.get(recentKey);
+      return Array.isArray(raw) ? raw.filter((id) => typeof id === "string" && id) : [];
+    } catch {
+      return [];
+    }
+  }
+  function rememberRecent(id) {
+    if (!recentStore || !id) return;
+    try {
+      recentStore.set(recentKey, [id, ...recentIDs().filter((x) => x !== id)].slice(0, recentLimit));
+    } catch {
+    }
+  }
   async function account2(optional = false) {
     const s = await qqReadSession2();
     if (!s || !/^\d+$/.test(String(s.musicid || "")) || !s.musickey || !s.loginType) {
@@ -15057,11 +15075,35 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
       throw error;
     }
   }
+  async function recent2() {
+    const ids = recentIDs().slice(0, 20);
+    const rows = await Promise.all(ids.map(async (id) => {
+      try {
+        const data = await rpcFn("music.pf_song_detail_svr", "get_song_detail_yqq", { song_type: 0, song_mid: id, song_id: "0" });
+        const t = data?.track_info;
+        return t && (t.mid || t.songmid) === id ? trackOf2(t) : null;
+      } catch {
+        return null;
+      }
+    }));
+    return rows.filter((track) => track && track.id);
+  }
+  async function postComment2({ trackId, text }) {
+    const s = await account2();
+    const id = mid(trackId);
+    const content = typeof text === "string" ? text.trim() : "";
+    if (!content) throw new Error("Comment text is required");
+    const songid = await songID(s, id);
+    const data = await call(s, "music.globalComment.CommentWriteServer", "AddComment", { Content: content, BizType: 1, BizId: String(songid) });
+    if (!data || Number(data.SubCode ?? 0) !== 0) throw new Error(`QQ Music comment rejected${data?.Msg ? `: ${data.Msg}` : ""}`);
+    return { id: String(data.AddedCmId || ""), text: content, time: Date.now() };
+  }
   async function reportSongID(id) {
     const s = await account2();
     return { s, numeric: await songID(s, id) };
   }
   async function played2({ id }) {
+    rememberRecent(String(id || ""));
     try {
       const { s, numeric } = await reportSongID(id);
       const body = {
@@ -15290,7 +15332,9 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     removeFromPlaylist: (args) => editSongs(args, false),
     played: played2,
     stopped: stopped2,
-    similar: similar2
+    similar: similar2,
+    recent: recent2,
+    postComment: postComment2
   };
 }
 var qqLibrary = createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi: cgi, cgi, trackOf });
@@ -15308,6 +15352,8 @@ var removeFromPlaylist = qqLibrary.removeFromPlaylist;
 var played = qqLibrary.played;
 var stopped = qqLibrary.stopped;
 var similar = qqLibrary.similar;
+var recent = qqLibrary.recent;
+var postComment = qqLibrary.postComment;
 async function playlist({ id }) {
   if (id.startsWith("chart:") || !qqReadSession()) return qqBrowse.playlist({ id });
   return qqLibrary.playlist({ id });
@@ -16106,10 +16152,12 @@ export {
   played,
   playlist,
   playlists,
+  postComment,
   qqAuthContext,
   qqAuthRpc,
   qqFinishSignIn,
   qqReadSession,
+  recent,
   recommendedPlaylists,
   removeFromPlaylist,
   renamePlaylist,

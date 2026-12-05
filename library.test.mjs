@@ -10,6 +10,8 @@ function setup(handler, session = signed, options = {}) {
     qqAuthRpc: async (module, method, param, s) => { calls.push({ module, method, param }); assert.equal(s, session); return handler(method, param); },
     cgi: options.cgi || (async () => ({ cdlist: [{ dissname: 'Public', songlist: [{ mid: 'song1' }] }] })),
     qqAuthCgi: options.qqAuthCgi,
+    storage: options.storage,
+    rpc: options.rpc,
     fetch: options.fetch,
     trackOf: t => ({ id: t.mid, name: t.name || '' }),
   });
@@ -362,4 +364,46 @@ test('reporting failures are swallowed', async () => {
   );
   await lib.played({ id: 'song1' });
   await lib.stopped({ id: 'song1', heard: 30000, duration: 200000, finished: true });
+});
+
+// 收听历史只记 MID；读取时取详情补全，下架或取不到的歌跳过。
+test('recent remembers played songs and fills their details', async () => {
+  const store = new Map();
+  const storage = { get: key => store.get(key), set: (key, value) => store.set(key, value) };
+  const rpcCalls = [];
+  const { lib } = setup(
+    () => ({ track_info: { mid: 'song1', id: 42 } }),
+    signed,
+    {
+      storage,
+      fetch: async () => new Response(''),
+      rpc: async (module, method, param) => {
+        rpcCalls.push({ module, method, param });
+        if (param.song_mid === 'gone') throw new Error('not found');
+        return { track_info: { mid: param.song_mid, id: 43 } };
+      },
+    },
+  );
+  await lib.played({ id: 'song1' });
+  await lib.played({ id: 'gone' });
+  await lib.played({ id: 'song1' });
+  assert.deepEqual(store.get('qqmusic.recent.v1'), ['song1', 'gone']);
+  assert.deepEqual(await lib.recent(), [{ id: 'song1', name: '' }]);
+  assert.deepEqual(rpcCalls.map(c => c.param.song_mid), ['song1', 'gone']);
+});
+
+// 发表评论用数字歌曲 ID；AddedCmId 是结果，SubCode 非 0 即被拒。
+test('posting a comment returns its id, and a refusal is an error', async () => {
+  const { lib, calls } = setup((method, p) => method === 'get_song_detail_yqq'
+    ? { track_info: { mid: 'song1', id: 42 } }
+    : { SubCode: 0, Msg: '', AddedCmId: 'cm1' });
+  assert.equal((await lib.postComment({ trackId: 'song1', text: '  good song  ' })).id, 'cm1');
+  assert.equal(calls.at(-1).module, 'music.globalComment.CommentWriteServer');
+  assert.equal(calls.at(-1).method, 'AddComment');
+  assert.deepEqual(calls.at(-1).param, { Content: 'good song', BizType: 1, BizId: '42' });
+
+  const { lib: refused } = setup(method => method === 'get_song_detail_yqq'
+    ? { track_info: { mid: 'song1', id: 42 } }
+    : { SubCode: 10018, Msg: 'busy' });
+  await assert.rejects(refused.postComment({ trackId: 'song1', text: 'x' }), /busy/);
 });

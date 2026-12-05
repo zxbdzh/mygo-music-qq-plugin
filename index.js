@@ -519,7 +519,22 @@ export const browse = qqBrowse.browse;
 export const comments = qqBrowse.comments;
 
 // Authenticated RPC and CGI must send the Cookie for the supplied session.
-export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackOf, fetch: fetchProfile = globalThis.fetch }) {
+export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackOf, storage = null, rpc: rpcFn = rpc, fetch: fetchProfile = globalThis.fetch }) {
+  // 收听历史没有公开接口：播放时记下 MID，读取时再取详情补全。
+  // storage 是宿主的持久 JSON；测试里可以换成内存实现。
+  const recentKey = 'qqmusic.recent.v1';
+  const recentLimit = 50;
+  const recentStore = storage || (typeof host !== 'undefined' ? host.storage : null);
+  function recentIDs() {
+    try {
+      const raw = recentStore?.get(recentKey);
+      return Array.isArray(raw) ? raw.filter(id => typeof id === 'string' && id) : [];
+    } catch { return []; }
+  }
+  function rememberRecent(id) {
+    if (!recentStore || !id) return;
+    try { recentStore.set(recentKey, [id, ...recentIDs().filter(x => x !== id)].slice(0, recentLimit)); } catch { /* 历史只是便利，写不进去不影响播放。 */ }
+  }
   async function account(optional = false) {
     const s = await qqReadSession();
     if (!s || !/^\d+$/.test(String(s.musicid || '')) || !s.musickey || !s.loginType) {
@@ -612,6 +627,31 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     }
   }
 
+  // 收听历史：按存的 MID 取详情，未登录也能读；个别歌曲下架或接口失败就跳过。
+  async function recent() {
+    const ids = recentIDs().slice(0, 20);
+    const rows = await Promise.all(ids.map(async id => {
+      try {
+        const data = await rpcFn('music.pf_song_detail_svr', 'get_song_detail_yqq', { song_type: 0, song_mid: id, song_id: '0' });
+        const t = data?.track_info;
+        return t && (t.mid || t.songmid) === id ? trackOf(t) : null;
+      } catch { return null; }
+    }));
+    return rows.filter(track => track && track.id);
+  }
+
+  // 发表评论：写接口要登录态，返回 AddedCmId；SubCode 非 0 表示被拒。
+  async function postComment({ trackId, text }) {
+    const s = await account();
+    const id = mid(trackId);
+    const content = typeof text === 'string' ? text.trim() : '';
+    if (!content) throw new Error('Comment text is required');
+    const songid = await songID(s, id);
+    const data = await call(s, 'music.globalComment.CommentWriteServer', 'AddComment', { Content: content, BizType: 1, BizId: String(songid) });
+    if (!data || Number(data.SubCode ?? 0) !== 0) throw new Error(`QQ Music comment rejected${data?.Msg ? `: ${data.Msg}` : ''}`);
+    return { id: String(data.AddedCmId || ''), text: content, time: Date.now() };
+  }
+
   // 官方播放上报只认数字歌曲 ID，且两个通道都不签名、不需要 Cookie。
   // 上报失败一律吞掉：播放器把错误当成播放出问题会去恢复。
   async function reportSongID(id) {
@@ -619,6 +659,8 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     return { s, numeric: await songID(s, id) };
   }
   async function played({ id }) {
+    // 先记历史再上报：上报失败也要留下记录。
+    rememberRecent(String(id || ''));
     try {
       const { s, numeric } = await reportSongID(id);
       const body = {
@@ -820,7 +862,7 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
   }
   return { playlists, playlist, liked, isLiked, like, savedAlbums, saveAlbum, createPlaylist, renamePlaylist, deletePlaylist,
     addToPlaylist: args => editSongs(args, true), removeFromPlaylist: args => editSongs(args, false),
-    played, stopped, similar };
+    played, stopped, similar, recent, postComment };
 }
 
 const qqLibrary = createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi: cgi, cgi, trackOf });
@@ -838,6 +880,8 @@ export const removeFromPlaylist = qqLibrary.removeFromPlaylist;
 export const played = qqLibrary.played;
 export const stopped = qqLibrary.stopped;
 export const similar = qqLibrary.similar;
+export const recent = qqLibrary.recent;
+export const postComment = qqLibrary.postComment;
 export async function playlist({ id }) {
   if (id.startsWith("chart:") || !qqReadSession()) return qqBrowse.playlist({ id });
   return qqLibrary.playlist({ id });
