@@ -721,13 +721,13 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     return { id: String(data.AddedCmId || ''), text: content, time: Date.now() };
   }
 
-  // 评论点赞走网页老接口，需要登录 Cookie；cmd 1 点赞、0 取消。
+  // 评论点赞走网页老接口，需要登录 Cookie；实测 cmd 1 点赞、2 取消，0 会返回 1101。
   async function likeCommentOf({ kind, id, commentId, on }) {
     const s = await account();
     await resourceBiz(kind, id);
     if (typeof commentId !== 'string' || !commentId) throw new Error('Invalid comment ID');
     const auth = qqAuthContext(s);
-    const query = new URLSearchParams({ g_tk: '1157392233', loginUin: s.musicid, format: 'json', inCharset: 'utf8', outCharset: 'GB2312', cmd: on ? '1' : '0', reqtype: '2', commentid: commentId });
+    const query = new URLSearchParams({ g_tk: '1157392233', loginUin: s.musicid, format: 'json', inCharset: 'utf8', outCharset: 'GB2312', cmd: on ? '1' : '2', reqtype: '2', commentid: commentId });
     const response = await fetchProfile(`https://c.y.qq.com/base/fcgi-bin/fcg_global_comment_praise_h5.fcg?${query}`, { headers: { Referer: 'https://y.qq.com/', 'User-Agent': 'Mozilla/5.0', Cookie: auth.cookie } });
     if (!response.ok) throw new Error(`QQ Music HTTP ${response.status}`);
     const body = await response.json();

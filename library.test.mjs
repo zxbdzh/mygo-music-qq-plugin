@@ -462,8 +462,10 @@ test('liking a comment calls the praise endpoint with the login cookie', async (
     fetch: async (url, init) => { requests.push({ url: String(url), init }); return new Response('{"code":0}', { headers: { 'Content-Type': 'application/json' } }); },
   });
   await lib.likeCommentOf({ kind: 'album', id: 'alb1', commentId: 'c1', on: true });
+  await lib.likeCommentOf({ kind: 'album', id: 'alb1', commentId: 'c1', on: false });
   assert.match(requests[0].url, /fcg_global_comment_praise_h5\.fcg/);
   assert.match(requests[0].url, /cmd=1/);
   assert.match(requests[0].url, /commentid=c1/);
+  assert.match(requests[1].url, /cmd=2/);
   assert.ok(String(requests[0].init.headers.Cookie).includes('10001'));
 });

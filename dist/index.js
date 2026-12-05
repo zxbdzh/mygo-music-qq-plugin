@@ -15165,7 +15165,7 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     await resourceBiz(kind, id);
     if (typeof commentId !== "string" || !commentId) throw new Error("Invalid comment ID");
     const auth = qqAuthContext(s);
-    const query3 = new URLSearchParams({ g_tk: "1157392233", loginUin: s.musicid, format: "json", inCharset: "utf8", outCharset: "GB2312", cmd: on ? "1" : "0", reqtype: "2", commentid: commentId });
+    const query3 = new URLSearchParams({ g_tk: "1157392233", loginUin: s.musicid, format: "json", inCharset: "utf8", outCharset: "GB2312", cmd: on ? "1" : "2", reqtype: "2", commentid: commentId });
     const response = await fetchProfile(`https://c.y.qq.com/base/fcgi-bin/fcg_global_comment_praise_h5.fcg?${query3}`, { headers: { Referer: "https://y.qq.com/", "User-Agent": "Mozilla/5.0", Cookie: auth.cookie } });
     if (!response.ok) throw new Error(`QQ Music HTTP ${response.status}`);
     const body = await response.json();
