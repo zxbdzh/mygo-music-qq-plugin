@@ -722,9 +722,8 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
   }
 
   // 评论点赞走网页老接口，需要登录 Cookie；实测 cmd 1 点赞、2 取消，0 会返回 1101。
-  async function likeCommentOf({ kind, id, commentId, on }) {
-    const s = await account();
-    await resourceBiz(kind, id);
+  // 接口只认评论 ID，歌曲和专辑/歌单评论共用。
+  async function praiseComment(s, commentId, on) {
     if (typeof commentId !== 'string' || !commentId) throw new Error('Invalid comment ID');
     const auth = qqAuthContext(s);
     const query = new URLSearchParams({ g_tk: '1157392233', loginUin: s.musicid, format: 'json', inCharset: 'utf8', outCharset: 'GB2312', cmd: on ? '1' : '2', reqtype: '2', commentid: commentId });
@@ -732,6 +731,19 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     if (!response.ok) throw new Error(`QQ Music HTTP ${response.status}`);
     const body = await response.json();
     if (body.code !== 0 || body.subcode) throw new Error(`QQ Music comment like: ${body.code}`);
+  }
+
+  // 歌曲评论点赞：宿主给歌曲 MID 和评论 ID，MID 只用于校验歌曲可用。
+  async function likeComment({ trackId, commentId, on }) {
+    const s = await account();
+    mid(trackId);
+    await praiseComment(s, commentId, on);
+  }
+
+  async function likeCommentOf({ kind, id, commentId, on }) {
+    const s = await account();
+    await resourceBiz(kind, id);
+    await praiseComment(s, commentId, on);
   }
 
   // 收藏歌单走 PlaylistFavWrite，加密 UIN 与歌单列表一致。
@@ -955,7 +967,7 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
   return { playlists, playlist, liked, isLiked, like, savedAlbums, saveAlbum, createPlaylist, renamePlaylist, deletePlaylist,
     addToPlaylist: args => editSongs(args, true), removeFromPlaylist: args => editSongs(args, false),
     played, stopped, similar, recent, postComment, savePlaylist,
-    commentsOf, likeCommentOf, postCommentOf };
+    likeComment, commentsOf, likeCommentOf, postCommentOf };
 }
 
 const qqLibrary = createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi: cgi, cgi, trackOf });
@@ -976,6 +988,7 @@ export const similar = qqLibrary.similar;
 export const recent = qqLibrary.recent;
 export const postComment = qqLibrary.postComment;
 export const savePlaylist = qqLibrary.savePlaylist;
+export const likeComment = qqLibrary.likeComment;
 export const commentsOf = qqLibrary.commentsOf;
 export const likeCommentOf = qqLibrary.likeCommentOf;
 export const postCommentOf = qqLibrary.postCommentOf;

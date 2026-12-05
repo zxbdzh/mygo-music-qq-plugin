@@ -149,7 +149,7 @@ test('signed out returns empty playlists and false statuses without network', as
   const { lib, calls } = setup(() => { throw new Error('unexpected'); }, null);
   assert.deepEqual(await lib.playlists(), []);
   assert.deepEqual(await lib.isLiked({ ids: ['song1', 'song2'] }), { song1: false, song2: false });
-  for (const f of [() => lib.liked(), () => lib.like({ id: 'song1', on: true }), () => lib.savedAlbums(), () => lib.saveAlbum({ id: 'album1', on: true }), () => lib.createPlaylist({ name: 'x' })]) await assert.rejects(f, { code: 'signIn' });
+  for (const f of [() => lib.liked(), () => lib.like({ id: 'song1', on: true }), () => lib.savedAlbums(), () => lib.saveAlbum({ id: 'album1', on: true }), () => lib.createPlaylist({ name: 'x' }), () => lib.likeComment({ trackId: 'song1', commentId: 'c1', on: true })]) await assert.rejects(f, { code: 'signIn' });
   assert.equal(calls.length, 0);
 });
 
@@ -468,4 +468,20 @@ test('liking a comment calls the praise endpoint with the login cookie', async (
   assert.match(requests[0].url, /commentid=c1/);
   assert.match(requests[1].url, /cmd=2/);
   assert.ok(String(requests[0].init.headers.Cookie).includes('10001'));
+});
+
+// 歌曲评论点赞复用同一个接口，MID 只做校验，不该发歌曲详情请求。
+test('liking a song comment uses the praise endpoint', async () => {
+  const requests = [];
+  const { lib, calls } = setup(() => { throw new Error('unexpected auth rpc'); }, signed, {
+    fetch: async (url, init) => { requests.push({ url: String(url), init }); return new Response('{"code":0}', { headers: { 'Content-Type': 'application/json' } }); },
+  });
+  await lib.likeComment({ trackId: 'song1', commentId: 'c1', on: true });
+  await lib.likeComment({ trackId: 'song1', commentId: 'c1', on: false });
+  assert.match(requests[0].url, /fcg_global_comment_praise_h5\.fcg/);
+  assert.match(requests[0].url, /cmd=1/);
+  assert.match(requests[0].url, /commentid=c1/);
+  assert.match(requests[1].url, /cmd=2/);
+  assert.ok(String(requests[0].init.headers.Cookie).includes('10001'));
+  assert.equal(calls.length, 0);
 });

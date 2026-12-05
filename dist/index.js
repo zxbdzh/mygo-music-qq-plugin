@@ -15160,9 +15160,7 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     if (!data || Number(data.SubCode ?? 0) !== 0) throw new Error(`QQ Music comment rejected${data?.Msg ? `: ${data.Msg}` : ""}`);
     return { id: String(data.AddedCmId || ""), text: content, time: Date.now() };
   }
-  async function likeCommentOf2({ kind, id, commentId, on }) {
-    const s = await account2();
-    await resourceBiz(kind, id);
+  async function praiseComment(s, commentId, on) {
     if (typeof commentId !== "string" || !commentId) throw new Error("Invalid comment ID");
     const auth = qqAuthContext(s);
     const query3 = new URLSearchParams({ g_tk: "1157392233", loginUin: s.musicid, format: "json", inCharset: "utf8", outCharset: "GB2312", cmd: on ? "1" : "2", reqtype: "2", commentid: commentId });
@@ -15170,6 +15168,16 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     if (!response.ok) throw new Error(`QQ Music HTTP ${response.status}`);
     const body = await response.json();
     if (body.code !== 0 || body.subcode) throw new Error(`QQ Music comment like: ${body.code}`);
+  }
+  async function likeComment2({ trackId, commentId, on }) {
+    const s = await account2();
+    mid(trackId);
+    await praiseComment(s, commentId, on);
+  }
+  async function likeCommentOf2({ kind, id, commentId, on }) {
+    const s = await account2();
+    await resourceBiz(kind, id);
+    await praiseComment(s, commentId, on);
   }
   async function savePlaylist2({ id, on }) {
     const s = await account2();
@@ -15417,6 +15425,7 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     recent: recent2,
     postComment: postComment2,
     savePlaylist: savePlaylist2,
+    likeComment: likeComment2,
     commentsOf: commentsOf2,
     likeCommentOf: likeCommentOf2,
     postCommentOf: postCommentOf2
@@ -15440,6 +15449,7 @@ var similar = qqLibrary.similar;
 var recent = qqLibrary.recent;
 var postComment = qqLibrary.postComment;
 var savePlaylist = qqLibrary.savePlaylist;
+var likeComment = qqLibrary.likeComment;
 var commentsOf = qqLibrary.commentsOf;
 var likeCommentOf = qqLibrary.likeCommentOf;
 var postCommentOf = qqLibrary.postCommentOf;
@@ -16236,6 +16246,7 @@ export {
   home,
   isLiked,
   like,
+  likeComment,
   likeCommentOf,
   liked,
   lyrics,
