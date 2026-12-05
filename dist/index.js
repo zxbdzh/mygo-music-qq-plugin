@@ -14992,7 +14992,63 @@ async function home() {
   }
   return page;
 }
-var browse = qqBrowse.browse;
+var singerAreas = [
+  { id: -100, name: "All" },
+  { id: 200, name: "Mainland" },
+  { id: 2, name: "HK/Taiwan" },
+  { id: 5, name: "Western" },
+  { id: 3, name: "Korea" },
+  { id: 4, name: "Japan" }
+];
+var singerSexes = [
+  { id: -100, name: "All" },
+  { id: 0, name: "Male" },
+  { id: 1, name: "Female" },
+  { id: 2, name: "Group" }
+];
+async function browse({ page }) {
+  if (page === "hot") return hotSearch();
+  if (page.startsWith("search:")) return hotSearchResults(page.slice(7));
+  if (page === "singers" || page.startsWith("singers:")) return singerList(page);
+  return qqBrowse.browse({ page });
+}
+async function hotSearch() {
+  const data = await rpc("music.musicsearch.HotkeyService", "GetHotkeyForQQMusicMobile", { search_id: String(Date.now()) }, { ct: 24, cv: 0 });
+  const items = data?.vec_hotkey;
+  if (!Array.isArray(items)) throw new Error("QQ Music: malformed hot search");
+  const links = items.filter((item) => item?.query).map((item) => ({
+    title: item.title || item.query,
+    subtitle: item.description || "",
+    imageUrl: item.cover_pic_url || "",
+    page: `search:${encodeURIComponent(item.query)}`
+  }));
+  return { title: host.t("Hot Search"), sections: [{ title: host.t("Hot Search"), links }] };
+}
+async function hotSearchResults(encoded) {
+  const query3 = decodeURIComponent(encoded);
+  try {
+    const { tracks } = await search({ query: query3, kind: "tracks" });
+    return { title: query3, sections: [{ title: host.t("Songs"), tracks }] };
+  } catch {
+    return { title: query3, sections: [{ empty: host.t("Search is unavailable; try again later") }] };
+  }
+}
+async function singerList(page) {
+  const [, rawArea, rawSex, rawPage] = page.split(":");
+  const area = singerAreas.some((item) => String(item.id) === rawArea) ? Number(rawArea) : -100;
+  const sex = singerSexes.some((item) => String(item.id) === rawSex) ? Number(rawSex) : -100;
+  const pageNo = Math.max(1, Number(rawPage) || 1);
+  const num = 80;
+  const data = await rpc("music.musichallSinger.SingerList", "GetSingerListIndex", { area, sex, genre: -100, index: -100, sin: (pageNo - 1) * num, num }, { ct: 24, cv: 0 });
+  const artists = (data?.singerlist || []).map(artistOf).filter((item) => item.id);
+  const total = Number(data?.total);
+  const filters = [
+    ...singerAreas.map((item) => ({ title: host.t(item.name), page: `singers:${item.id}:${sex}:1`, active: item.id === area })),
+    ...singerSexes.map((item) => ({ title: host.t(item.name), page: `singers:${area}:${item.id}:1`, active: item.id === sex }))
+  ];
+  const more = Number.isFinite(total) && pageNo * num < total ? `singers:${area}:${sex}:${pageNo + 1}` : "";
+  return { title: host.t("Singers"), sections: [{ title: host.t("Singers"), filters, artists, morePage: more, empty: host.t("No singers") }] };
+}
 var comments = qqBrowse.comments;
 function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, qqAuthCgi, cgi: cgi2, trackOf: trackOf2, storage = null, rpc: rpcFn = rpc, fetch: fetchProfile = globalThis.fetch }) {
   const recentKey = "qqmusic.recent.v1";

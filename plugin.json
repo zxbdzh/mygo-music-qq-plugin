@@ -75,6 +75,16 @@
       "builtin": "home"
     },
     {
+      "title": "Hot Search",
+      "page": "hot",
+      "icon": "search"
+    },
+    {
+      "title": "Singers",
+      "page": "singers",
+      "icon": "artist"
+    },
+    {
       "title": "Featured Playlists",
       "page": "playlists",
       "icon": "playlist"

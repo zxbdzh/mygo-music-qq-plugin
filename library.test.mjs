@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createLibrary, artist, home } from './index.js';
+import { createLibrary, artist, home, browse } from './index.js';
 
 const signed = { musicid: '10001', musickey: 'test', loginType: 2, encryptUin: 'encrypted' };
 function setup(handler, session = signed, options = {}) {
@@ -565,6 +565,41 @@ test('home adds new albums and new songs after the browse sections', async () =>
     failAlbums = false;
     failSongs = true;
     assert.deepEqual((await home()).sections.map(s => s.title), ['Featured Playlists', 'Charts', 'New Albums']);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;
+  }
+});
+
+// 热搜词、热搜结果和歌手分类都是插件自己的浏览页，按 page 前缀分发。
+test('browse serves hot search, its results and singer categories', async () => {
+  const realFetch = globalThis.fetch;
+  const realHost = globalThis.host;
+  globalThis.host = { ...realHost, storage: { get: () => null, set() {}, remove() {} }, t: s => s };
+  globalThis.fetch = async (url, init) => {
+    const { method } = JSON.parse(init.body).req_0;
+    const data = method === 'GetHotkeyForQQMusicMobile'
+      ? { vec_hotkey: [{ query: '晴天', title: '晴天', description: '热歌', cover_pic_url: 'http://x/1.jpg' }, { query: '' }] }
+      : method === 'GetSingerListIndex'
+        ? { singerlist: [{ singer_mid: 's1', singer_name: 'A' }], total: 200 }
+        : method === 'DoSearchForQQMusicDesktop'
+          ? { code: 0, body: { song: { list: [{ mid: 'song1', name: 'Song', singer: [] }] } }, meta: { sum: 1 } }
+          : null;
+    return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data } }));
+  };
+  try {
+    const hot = await browse({ page: 'hot' });
+    assert.deepEqual(hot.sections[0].links.map(l => [l.title, l.subtitle, l.page]), [['晴天', '热歌', 'search:%E6%99%B4%E5%A4%A9']]);
+
+    const results = await browse({ page: 'search:%E6%99%B4%E5%A4%A9' });
+    assert.equal(results.title, '晴天');
+    assert.deepEqual(results.sections[0].tracks.map(t => t.id), ['song1']);
+
+    const singers = await browse({ page: 'singers:200:0:1' });
+    assert.deepEqual(singers.sections[0].artists.map(a => a.id), ['s1']);
+    assert.equal(singers.sections[0].filters.length, 10);
+    assert.deepEqual(singers.sections[0].filters.filter(f => f.active).map(f => f.title), ['Mainland', 'Male']);
+    assert.equal(singers.sections[0].morePage, 'singers:200:0:2');
   } finally {
     globalThis.fetch = realFetch;
     if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;
