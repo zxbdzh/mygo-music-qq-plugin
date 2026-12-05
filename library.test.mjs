@@ -407,3 +407,63 @@ test('posting a comment returns its id, and a refusal is an error', async () => 
     : { SubCode: 10018, Msg: 'busy' });
   await assert.rejects(refused.postComment({ trackId: 'song1', text: 'x' }), /busy/);
 });
+
+// 收藏歌单用加密 UIN；失败列表里出现该歌单就算失败。
+test('savePlaylist favs and unfavs with the encrypted UIN', async () => {
+  const { lib, calls } = setup(() => ({ result: 0, v_failedPlaylistId: [] }));
+  await lib.savePlaylist({ id: '900', on: true });
+  await lib.savePlaylist({ id: '900', on: false });
+  assert.deepEqual(calls.map(c => c.method), ['FavPlaylist', 'CancelFavPlaylist']);
+  assert.deepEqual(calls[0].param, { uin: 'encrypted', v_playlistId: [900] });
+
+  const { lib: refused } = setup(() => ({ result: 0, v_failedPlaylistId: [900] }));
+  await assert.rejects(refused.savePlaylist({ id: '900', on: true }), /did not confirm/);
+});
+
+// 资源评论按 kind 换成 BizType：专辑 2、歌单 3；专辑先查数字 ID。
+test('resource comments use the album and playlist BizTypes', async () => {
+  const rpcCalls = [];
+  const rpcHandler = (module, method, param) => {
+    rpcCalls.push({ module, method, param });
+    if (method === 'GetAlbumDetail') return { album: { id: 77, mid: 'alb1' } };
+    if (method === 'GetNewCommentList') return { CommentList: { Comments: [{ CmId: 'c1', Content: 'hi', PubTime: 1, SeqNo: 's1', PraiseNum: 2 }], HasMore: 0, Total: 1 } };
+    throw new Error(`unexpected rpc ${method}`);
+  };
+  const { lib } = setup(() => { throw new Error('unexpected auth rpc'); }, signed, { rpc: rpcHandler });
+
+  const albumPage = await lib.commentsOf({ kind: 'album', id: 'alb1', offset: 0 });
+  assert.equal(albumPage.comments[0].id, 'c1');
+  const albumList = rpcCalls.find(c => c.method === 'GetNewCommentList');
+  assert.equal(albumList.param.BizType, 2);
+  assert.equal(albumList.param.BizId, '77');
+
+  await lib.commentsOf({ kind: 'playlist', id: '900', offset: 0 });
+  const playlistList = rpcCalls.filter(c => c.method === 'GetNewCommentList').at(-1);
+  assert.equal(playlistList.param.BizType, 3);
+  assert.equal(playlistList.param.BizId, '900');
+});
+
+// 资源评论发表复用 AddComment，BizType 跟着资源走。
+test('posting a resource comment keeps the resource BizType', async () => {
+  const { lib, calls } = setup(method => {
+    if (method !== 'AddComment') throw new Error(`unexpected ${method}`);
+    return { SubCode: 0, AddedCmId: 'cm9' };
+  }, signed, { rpc: (module, method) => method === 'GetAlbumDetail' ? { album: { id: 77 } } : {} });
+  const comment = await lib.postCommentOf({ kind: 'album', id: 'alb1', text: 'nice' });
+  assert.equal(comment.id, 'cm9');
+  assert.deepEqual(calls.at(-1).param, { Content: 'nice', BizType: 2, BizId: '77' });
+});
+
+// 评论点赞走网页老接口，登录 Cookie 和 cmd 要带上。
+test('liking a comment calls the praise endpoint with the login cookie', async () => {
+  const requests = [];
+  const { lib } = setup(() => ({}), signed, {
+    rpc: (module, method) => method === 'GetAlbumDetail' ? { album: { id: 77 } } : {},
+    fetch: async (url, init) => { requests.push({ url: String(url), init }); return new Response('{"code":0}', { headers: { 'Content-Type': 'application/json' } }); },
+  });
+  await lib.likeCommentOf({ kind: 'album', id: 'alb1', commentId: 'c1', on: true });
+  assert.match(requests[0].url, /fcg_global_comment_praise_h5\.fcg/);
+  assert.match(requests[0].url, /cmd=1/);
+  assert.match(requests[0].url, /commentid=c1/);
+  assert.ok(String(requests[0].init.headers.Cookie).includes('10001'));
+});

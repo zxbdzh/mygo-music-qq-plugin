@@ -652,6 +652,97 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     return { id: String(data.AddedCmId || ''), text: content, time: Date.now() };
   }
 
+  // 资源评论：专辑和歌单各有一个数字 BizId，评论读写都按它归属。
+  async function resourceBiz(kind, id) {
+    if (kind === 'playlist') return { type: 3, id: idNumber(id, 'playlist ID') };
+    if (kind === 'album') {
+      mid(id);
+      const data = await rpcFn('music.musichallAlbum.AlbumInfoServer', 'GetAlbumDetail', { albumMId: id });
+      const album = data?.album || data;
+      const n = Number(album?.id ?? album?.albumID);
+      if (!Number.isSafeInteger(n) || n <= 0) throw new Error('QQ Music album ID is unavailable');
+      return { type: 2, id: n };
+    }
+    const error = new Error('This resource has no comments');
+    error.code = 'unsupported';
+    throw error;
+  }
+
+  // 专辑/歌单评论与歌曲评论同一条读接口，只是 BizType 不同；游标按资源分开。
+  const resourceCursors = new Map();
+  async function commentsOf({ kind, id, offset = 0 }) {
+    const biz = await resourceBiz(kind, id);
+    const key = `${kind}:${id}`;
+    if (offset) {
+      const cursor = resourceCursors.get(key)?.get(offset);
+      if (!cursor) {
+        const error = new Error('Comment cursor expired; reopen comments');
+        error.code = 'unavailable';
+        throw error;
+      }
+      return nextResourcePage(biz, key, offset, cursor);
+    }
+    return nextResourcePage(biz, key, 0, { sequence: '', page: 0, total: 0, version: '0', seen: new Set() });
+  }
+  async function nextResourcePage(biz, key, offset, cursor) {
+    const pc = { ct: 24, cv: 0 };
+    const seen = new Set(cursor.seen);
+    let comments, more, total;
+    do {
+      const data = await rpcFn('music.globalComment.CommentRead', 'GetNewCommentList', { BizType: biz.type, BizId: String(biz.id), PageSize: 25, PageNum: cursor.page, LastCommentSeqNo: cursor.sequence, PicEnable: 1, FromCommentId: '', WithHot: 0, LastTotal: cursor.total, LastTotalVer: cursor.version }, pc);
+      const section = data.CommentList;
+      if (!section || !Array.isArray(section.Comments)) throw new Error('QQ Music: malformed comments');
+      const entries = section.Comments.filter(item => item && item.CmId);
+      comments = entries.filter(item => {
+        const cid = String(item.CmId);
+        if (seen.has(cid)) return false;
+        seen.add(cid);
+        return true;
+      }).map(item => ({ id: String(item.CmId), author: item.Nick || '', avatarUrl: item.Avatar || '', text: decodeEntities(item.Content || ''), time: (Number(item.PubTime) || 0) * 1000, likes: Number(item.PraiseNum) || 0 }));
+      const sequence = String(entries.length ? entries[entries.length - 1].SeqNo || '' : '');
+      more = !!sequence && sequence !== cursor.sequence && (section.HasMore === true || Number(section.HasMore) === 1);
+      total = Number(section.Total) || 0;
+      cursor = { sequence, page: cursor.page + 1, total, version: data.TotalVer ?? '0', seen };
+    } while (!comments.length && more);
+    if (!offset) resourceCursors.set(key, new Map());
+    if (more) resourceCursors.get(key).set(offset + comments.length, cursor);
+    return { comments, total, more };
+  }
+
+  // 在专辑或歌单下发评论，BizType 与列表一致。
+  async function postCommentOf({ kind, id, text }) {
+    const s = await account();
+    const biz = await resourceBiz(kind, id);
+    const content = typeof text === 'string' ? text.trim() : '';
+    if (!content) throw new Error('Comment text is required');
+    const data = await call(s, 'music.globalComment.CommentWriteServer', 'AddComment', { Content: content, BizType: biz.type, BizId: String(biz.id) });
+    if (!data || Number(data.SubCode ?? 0) !== 0) throw new Error(`QQ Music comment rejected${data?.Msg ? `: ${data.Msg}` : ''}`);
+    return { id: String(data.AddedCmId || ''), text: content, time: Date.now() };
+  }
+
+  // 评论点赞走网页老接口，需要登录 Cookie；cmd 1 点赞、0 取消。
+  async function likeCommentOf({ kind, id, commentId, on }) {
+    const s = await account();
+    await resourceBiz(kind, id);
+    if (typeof commentId !== 'string' || !commentId) throw new Error('Invalid comment ID');
+    const auth = qqAuthContext(s);
+    const query = new URLSearchParams({ g_tk: '1157392233', loginUin: s.musicid, format: 'json', inCharset: 'utf8', outCharset: 'GB2312', cmd: on ? '1' : '0', reqtype: '2', commentid: commentId });
+    const response = await fetchProfile(`https://c.y.qq.com/base/fcgi-bin/fcg_global_comment_praise_h5.fcg?${query}`, { headers: { Referer: 'https://y.qq.com/', 'User-Agent': 'Mozilla/5.0', Cookie: auth.cookie } });
+    if (!response.ok) throw new Error(`QQ Music HTTP ${response.status}`);
+    const body = await response.json();
+    if (body.code !== 0 || body.subcode) throw new Error(`QQ Music comment like: ${body.code}`);
+  }
+
+  // 收藏歌单走 PlaylistFavWrite，加密 UIN 与歌单列表一致。
+  async function savePlaylist({ id, on }) {
+    const s = await account();
+    const n = idNumber(id, 'playlist ID');
+    const uin = await encrypted(s);
+    const data = await call(s, 'music.musicasset.PlaylistFavWrite', on ? 'FavPlaylist' : 'CancelFavPlaylist', { uin, v_playlistId: [n] });
+    const failed = Array.isArray(data?.v_failedPlaylistId) ? data.v_failedPlaylistId.map(String) : [];
+    if (Number(data?.result) !== 0 || failed.includes(String(n))) throw new Error('QQ Music did not confirm playlist saved state');
+  }
+
   // 官方播放上报只认数字歌曲 ID，且两个通道都不签名、不需要 Cookie。
   // 上报失败一律吞掉：播放器把错误当成播放出问题会去恢复。
   async function reportSongID(id) {
@@ -862,7 +953,8 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
   }
   return { playlists, playlist, liked, isLiked, like, savedAlbums, saveAlbum, createPlaylist, renamePlaylist, deletePlaylist,
     addToPlaylist: args => editSongs(args, true), removeFromPlaylist: args => editSongs(args, false),
-    played, stopped, similar, recent, postComment };
+    played, stopped, similar, recent, postComment, savePlaylist,
+    commentsOf, likeCommentOf, postCommentOf };
 }
 
 const qqLibrary = createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi: cgi, cgi, trackOf });
@@ -882,6 +974,10 @@ export const stopped = qqLibrary.stopped;
 export const similar = qqLibrary.similar;
 export const recent = qqLibrary.recent;
 export const postComment = qqLibrary.postComment;
+export const savePlaylist = qqLibrary.savePlaylist;
+export const commentsOf = qqLibrary.commentsOf;
+export const likeCommentOf = qqLibrary.likeCommentOf;
+export const postCommentOf = qqLibrary.postCommentOf;
 export async function playlist({ id }) {
   if (id.startsWith("chart:") || !qqReadSession()) return qqBrowse.playlist({ id });
   return qqLibrary.playlist({ id });

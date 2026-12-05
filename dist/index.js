@@ -15098,6 +15098,87 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     if (!data || Number(data.SubCode ?? 0) !== 0) throw new Error(`QQ Music comment rejected${data?.Msg ? `: ${data.Msg}` : ""}`);
     return { id: String(data.AddedCmId || ""), text: content, time: Date.now() };
   }
+  async function resourceBiz(kind, id) {
+    if (kind === "playlist") return { type: 3, id: idNumber(id, "playlist ID") };
+    if (kind === "album") {
+      mid(id);
+      const data = await rpcFn("music.musichallAlbum.AlbumInfoServer", "GetAlbumDetail", { albumMId: id });
+      const album2 = data?.album || data;
+      const n = Number(album2?.id ?? album2?.albumID);
+      if (!Number.isSafeInteger(n) || n <= 0) throw new Error("QQ Music album ID is unavailable");
+      return { type: 2, id: n };
+    }
+    const error = new Error("This resource has no comments");
+    error.code = "unsupported";
+    throw error;
+  }
+  const resourceCursors = /* @__PURE__ */ new Map();
+  async function commentsOf2({ kind, id, offset = 0 }) {
+    const biz = await resourceBiz(kind, id);
+    const key = `${kind}:${id}`;
+    if (offset) {
+      const cursor = resourceCursors.get(key)?.get(offset);
+      if (!cursor) {
+        const error = new Error("Comment cursor expired; reopen comments");
+        error.code = "unavailable";
+        throw error;
+      }
+      return nextResourcePage(biz, key, offset, cursor);
+    }
+    return nextResourcePage(biz, key, 0, { sequence: "", page: 0, total: 0, version: "0", seen: /* @__PURE__ */ new Set() });
+  }
+  async function nextResourcePage(biz, key, offset, cursor) {
+    const pc = { ct: 24, cv: 0 };
+    const seen = new Set(cursor.seen);
+    let comments2, more, total;
+    do {
+      const data = await rpcFn("music.globalComment.CommentRead", "GetNewCommentList", { BizType: biz.type, BizId: String(biz.id), PageSize: 25, PageNum: cursor.page, LastCommentSeqNo: cursor.sequence, PicEnable: 1, FromCommentId: "", WithHot: 0, LastTotal: cursor.total, LastTotalVer: cursor.version }, pc);
+      const section = data.CommentList;
+      if (!section || !Array.isArray(section.Comments)) throw new Error("QQ Music: malformed comments");
+      const entries = section.Comments.filter((item) => item && item.CmId);
+      comments2 = entries.filter((item) => {
+        const cid = String(item.CmId);
+        if (seen.has(cid)) return false;
+        seen.add(cid);
+        return true;
+      }).map((item) => ({ id: String(item.CmId), author: item.Nick || "", avatarUrl: item.Avatar || "", text: decodeEntities(item.Content || ""), time: (Number(item.PubTime) || 0) * 1e3, likes: Number(item.PraiseNum) || 0 }));
+      const sequence = String(entries.length ? entries[entries.length - 1].SeqNo || "" : "");
+      more = !!sequence && sequence !== cursor.sequence && (section.HasMore === true || Number(section.HasMore) === 1);
+      total = Number(section.Total) || 0;
+      cursor = { sequence, page: cursor.page + 1, total, version: data.TotalVer ?? "0", seen };
+    } while (!comments2.length && more);
+    if (!offset) resourceCursors.set(key, /* @__PURE__ */ new Map());
+    if (more) resourceCursors.get(key).set(offset + comments2.length, cursor);
+    return { comments: comments2, total, more };
+  }
+  async function postCommentOf2({ kind, id, text }) {
+    const s = await account2();
+    const biz = await resourceBiz(kind, id);
+    const content = typeof text === "string" ? text.trim() : "";
+    if (!content) throw new Error("Comment text is required");
+    const data = await call(s, "music.globalComment.CommentWriteServer", "AddComment", { Content: content, BizType: biz.type, BizId: String(biz.id) });
+    if (!data || Number(data.SubCode ?? 0) !== 0) throw new Error(`QQ Music comment rejected${data?.Msg ? `: ${data.Msg}` : ""}`);
+    return { id: String(data.AddedCmId || ""), text: content, time: Date.now() };
+  }
+  async function likeCommentOf2({ kind, id, commentId, on }) {
+    const s = await account2();
+    await resourceBiz(kind, id);
+    if (typeof commentId !== "string" || !commentId) throw new Error("Invalid comment ID");
+    const auth = qqAuthContext(s);
+    const query3 = new URLSearchParams({ g_tk: "1157392233", loginUin: s.musicid, format: "json", inCharset: "utf8", outCharset: "GB2312", cmd: on ? "1" : "0", reqtype: "2", commentid: commentId });
+    const response = await fetchProfile(`https://c.y.qq.com/base/fcgi-bin/fcg_global_comment_praise_h5.fcg?${query3}`, { headers: { Referer: "https://y.qq.com/", "User-Agent": "Mozilla/5.0", Cookie: auth.cookie } });
+    if (!response.ok) throw new Error(`QQ Music HTTP ${response.status}`);
+    const body = await response.json();
+    if (body.code !== 0 || body.subcode) throw new Error(`QQ Music comment like: ${body.code}`);
+  }
+  async function savePlaylist2({ id, on }) {
+    const s = await account2();
+    const n = idNumber(id, "playlist ID");
+    const uin = await encrypted(s);
+    const data = await call(s, "music.musicasset.PlaylistFavWrite", on ? "FavPlaylist" : "CancelFavPlaylist", { uin, v_playlistId: [n] });
+    const failed = Array.isArray(data?.v_failedPlaylistId) ? data.v_failedPlaylistId.map(String) : [];
+    if (Number(data?.result) !== 0 || failed.includes(String(n))) throw new Error("QQ Music did not confirm playlist saved state");
+  }
   async function reportSongID(id) {
     const s = await account2();
     return { s, numeric: await songID(s, id) };
@@ -15334,7 +15415,11 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     stopped: stopped2,
     similar: similar2,
     recent: recent2,
-    postComment: postComment2
+    postComment: postComment2,
+    savePlaylist: savePlaylist2,
+    commentsOf: commentsOf2,
+    likeCommentOf: likeCommentOf2,
+    postCommentOf: postCommentOf2
   };
 }
 var qqLibrary = createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi: cgi, cgi, trackOf });
@@ -15354,6 +15439,10 @@ var stopped = qqLibrary.stopped;
 var similar = qqLibrary.similar;
 var recent = qqLibrary.recent;
 var postComment = qqLibrary.postComment;
+var savePlaylist = qqLibrary.savePlaylist;
+var commentsOf = qqLibrary.commentsOf;
+var likeCommentOf = qqLibrary.likeCommentOf;
+var postCommentOf = qqLibrary.postCommentOf;
 async function playlist({ id }) {
   if (id.startsWith("chart:") || !qqReadSession()) return qqBrowse.playlist({ id });
   return qqLibrary.playlist({ id });
@@ -16138,6 +16227,7 @@ export {
   artist,
   browse,
   comments,
+  commentsOf,
   createBrowse,
   createLibrary,
   createPlaylist,
@@ -16146,6 +16236,7 @@ export {
   home,
   isLiked,
   like,
+  likeCommentOf,
   liked,
   lyrics,
   parseQRC,
@@ -16153,6 +16244,7 @@ export {
   playlist,
   playlists,
   postComment,
+  postCommentOf,
   qqAuthContext,
   qqAuthRpc,
   qqFinishSignIn,
@@ -16162,6 +16254,7 @@ export {
   removeFromPlaylist,
   renamePlaylist,
   saveAlbum,
+  savePlaylist,
   savedAlbums,
   search,
   signIn,
