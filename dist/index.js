@@ -14971,6 +14971,13 @@ async function home() {
   } catch (error) {
     console.warn(`QQ Music new albums: ${error.message}`);
   }
+  try {
+    const data = await rpc("newsong.NewSongServer", "get_new_song_info", { type: 5 }, { ct: 24, cv: 0 });
+    const tracks = (data?.songlist || []).map(trackOf).filter((track) => track.id);
+    if (tracks.length) page.sections.push({ title: host.t("New Songs"), tracks });
+  } catch (error) {
+    console.warn(`QQ Music new songs: ${error.message}`);
+  }
   const session3 = qqReadSession();
   if (!session3) return page;
   try {

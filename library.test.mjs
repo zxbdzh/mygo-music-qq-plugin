@@ -536,29 +536,35 @@ test('artist adds similar artists as a section', async () => {
   }
 });
 
-// 首页在推荐歌单和排行榜之后追加新碟上架；新碟接口失败时只丢这一块。
-test('home adds new albums after the browse sections', async () => {
+// 首页在推荐歌单和排行榜之后追加新碟与新歌；任一接口失败只丢对应区块。
+test('home adds new albums and new songs after the browse sections', async () => {
   const realFetch = globalThis.fetch;
   const realHost = globalThis.host;
   let failAlbums = false;
+  let failSongs = false;
   globalThis.host = { ...realHost, storage: { get: () => null, set() {}, remove() {} }, t: s => s };
   globalThis.fetch = async (url, init) => {
     const { method } = JSON.parse(init.body).req_0;
-    if (failAlbums && method === 'get_new_album_info') throw new Error('network down');
+    if ((failAlbums && method === 'get_new_album_info') || (failSongs && method === 'get_new_song_info')) throw new Error('network down');
     const data = {
       GetRecommendFeed: { List: [] },
       GetAll: { group: [] },
       get_new_album_info: { albums: [{ mid: 'a1', name: 'Album', singers: [{ mid: 's1', name: 'A' }] }] },
+      get_new_song_info: { songlist: [{ mid: 'song9', name: 'Song', singer: [{ mid: 's1', name: 'A' }] }] },
     }[method];
     return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data } }));
   };
   try {
     const page = await home();
-    assert.deepEqual(page.sections.map(s => s.title), ['Featured Playlists', 'Charts', 'New Albums']);
+    assert.deepEqual(page.sections.map(s => s.title), ['Featured Playlists', 'Charts', 'New Albums', 'New Songs']);
     assert.deepEqual(page.sections[2].albums.map(a => [a.id, a.artists[0].name]), [['a1', 'A']]);
+    assert.deepEqual(page.sections[3].tracks.map(t => [t.id, t.name]), [['song9', 'Song']]);
 
     failAlbums = true;
-    assert.deepEqual((await home()).sections.map(s => s.title), ['Featured Playlists', 'Charts']);
+    assert.deepEqual((await home()).sections.map(s => s.title), ['Featured Playlists', 'Charts', 'New Songs']);
+    failAlbums = false;
+    failSongs = true;
+    assert.deepEqual((await home()).sections.map(s => s.title), ['Featured Playlists', 'Charts', 'New Albums']);
   } finally {
     globalThis.fetch = realFetch;
     if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;

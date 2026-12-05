@@ -520,6 +520,14 @@ export async function home() {
   } catch (error) {
     console.warn(`QQ Music new albums: ${error.message}`);
   }
+  // 推荐新歌同样匿名可查；独立失败，不影响新碟或其他区块。
+  try {
+    const data = await rpc("newsong.NewSongServer", "get_new_song_info", { type: 5 }, { ct: 24, cv: 0 });
+    const tracks = (data?.songlist || []).map(trackOf).filter(track => track.id);
+    if (tracks.length) page.sections.push({ title: host.t("New Songs"), tracks });
+  } catch (error) {
+    console.warn(`QQ Music new songs: ${error.message}`);
+  }
   const session = qqReadSession();
   if (!session) return page;
   try {
