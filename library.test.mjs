@@ -685,7 +685,7 @@ test('music gene lists artists by range and the personality card', async () => {
       assert.equal(param.VisitAccount, '');
       const singers = param.ShowType === 24
         ? [{ Mid: 's9', Title: 'Last Year Singer', ImgUrl: '' }]
-        : [{ Mid: 's1', Title: 'A', ImgUrl: '' }, { Mid: 's2', Title: 'B', ImgUrl: '' }, { Mid: '', Title: 'bad' }];
+        : [{ Mid: 's1', Title: 'A', ImgUrl: '', Num: 10 }, { Mid: 's2', Title: 'B', ImgUrl: '' }, { Mid: '', Title: 'bad' }];
       return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data: { Singer: { Singers: singers } } } }));
     }
     assert.equal(method, 'GetProfileReport');
@@ -695,11 +695,13 @@ test('music gene lists artists by range and the personality card', async () => {
     const page = await browse({ page: 'gene' });
     assert.equal(page.sections[0].title, 'Music Personality');
     assert.equal(page.sections[0].links[0].title, 'INTJ · Slogan');
-    assert.deepEqual(page.sections[1].artists.map(a => a.id), ['s1', 's2']);
+    assert.deepEqual(page.sections[1].links.map(l => l.page), ['artist:s1', 'artist:s2']);
+    assert.equal(page.sections[1].links[0].subtitle, '10 plays');
+    assert.equal(page.sections[1].columns, 6);
     assert.deepEqual(page.sections[1].filters.filter(f => f.active).map(f => f.page), ['gene']);
 
     const lastYear = await browse({ page: 'gene:last-year' });
-    assert.deepEqual(lastYear.sections[1].artists.map(a => a.id), ['s9']);
+    assert.deepEqual(lastYear.sections[1].links.map(l => l.page), ['artist:s9']);
     assert.deepEqual(lastYear.sections[1].filters.filter(f => f.active).map(f => f.page), ['gene:last-year']);
   } finally {
     globalThis.fetch = realFetch;

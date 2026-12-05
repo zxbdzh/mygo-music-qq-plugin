@@ -15008,6 +15008,7 @@ async function browse({ page }) {
   if (page.startsWith("search:")) return hotSearchResults(page.slice(7));
   if (page === "stats" || page.startsWith("stats:")) return listeningStats(page);
   if (page === "gene" || page.startsWith("gene:")) return musicGene(page);
+  if (page.startsWith("artist:")) return artistBrowse(decodeURIComponent(page.slice(7)));
   return qqBrowse.browse({ page });
 }
 async function hotSearch() {
@@ -15095,11 +15096,17 @@ async function musicGene(page) {
   const detail = await rpc("music.recommend.UserProfileSettingSvr", "GetProfileReportDetail", { VisitAccount: "", ShowType: range.show });
   const rows = detail?.Singer?.Singers;
   if (rows != null && !Array.isArray(rows)) throw new Error("QQ Music: malformed singer report");
-  const artists = (rows || []).map((row) => ({ id: row?.Mid || "", name: row?.Title || "", imageUrl: row?.ImgUrl || "" })).filter((artist2) => artist2.id);
+  const links = (rows || []).map((row) => {
+    const mid = row?.Mid || "";
+    if (!mid || !row?.Title) return null;
+    const plays = Number(row?.Num) || 0;
+    return { title: row.Title, subtitle: plays ? `${plays} ${host.t("plays")}` : "", imageUrl: row?.ImgUrl || "", page: `artist:${mid}` };
+  }).filter(Boolean).slice(0, 12);
   const sections = [{
     title: host.t("Most Played Artists"),
     filters: ranges.map((item) => ({ title: host.t(item.name), page: pageOf(item), active: item.key === range.key })),
-    artists,
+    links,
+    columns: 6,
     empty: host.t("No listening data for this period")
   }];
   try {
@@ -15107,11 +15114,22 @@ async function musicGene(page) {
     const base = report?.Personality?.Base;
     if (base?.TypeTitle) sections.unshift({
       title: host.t("Music Personality"),
-      links: [{ title: `${base.TypeTitle} \xB7 ${base.Slogan || ""}`.trim(), subtitle: base.KeyWord || "", imageUrl: base.Pic || "", page: pageOf(range) }]
+      links: [{ title: `${base.TypeTitle} \xB7 ${base.Slogan || ""}`.trim(), page: pageOf(range) }]
     });
   } catch {
   }
   return { title, sections };
+}
+async function artistBrowse(id) {
+  const data = await artist({ id });
+  return {
+    title: data.artist.name,
+    sections: [
+      { title: host.t("Songs"), tracks: data.tracks },
+      { title: host.t("Albums"), albums: data.albums },
+      ...data.sections
+    ]
+  };
 }
 var comments = qqBrowse.comments;
 function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, qqAuthCgi, cgi: cgi2, trackOf: trackOf2, storage = null, rpc: rpcFn = rpc, fetch: fetchProfile = globalThis.fetch }) {
