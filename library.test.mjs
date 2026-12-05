@@ -663,6 +663,9 @@ test('home lists listening records first when signed in', async () => {
     assert.equal(page.sections[0].title, 'Listening Records');
     assert.equal(page.sections[0].morePage, 'stats');
     assert.deepEqual(page.sections[0].tracks.map(t => t.id), ['a']);
+    // 猜你喜欢是直接开播的入口，接的是私人电台同一条连续播放。
+    assert.equal(page.sections[1].title, 'Guess You Like');
+    assert.deepEqual(page.sections[1].stations.map(s => s.id), ['personal-fm']);
   } finally {
     globalThis.fetch = realFetch;
     if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;

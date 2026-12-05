@@ -547,6 +547,8 @@ export async function home() {
   } catch (error) {
     console.warn(`QQ Music recommendations: ${error.message}`);
   }
+  // 猜你喜欢接的是私人电台的同一接口；首页给一个直接开播的入口，不必绕到漫游页。
+  page.sections.unshift({ title: host.t("Guess You Like"), stations: [{ id: "personal-fm", name: host.t("Guess You Like") }] });
   // 听歌记录直接放在首页，不必再从侧栏进入；更多时间范围交给 stats 页。
   try {
     const tracks = (await statsTracks(0)).slice(0, 5);

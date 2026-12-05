@@ -14993,6 +14993,7 @@ async function home() {
   } catch (error) {
     console.warn(`QQ Music recommendations: ${error.message}`);
   }
+  page.sections.unshift({ title: host.t("Guess You Like"), stations: [{ id: "personal-fm", name: host.t("Guess You Like") }] });
   try {
     const tracks = (await statsTracks(0)).slice(0, 5);
     if (tracks.length) page.sections.unshift({ title: host.t("Listening Records"), tracks, morePage: "stats" });
