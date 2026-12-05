@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createLibrary, artist } from './index.js';
+import { createLibrary, artist, home } from './index.js';
 
 const signed = { musicid: '10001', musickey: 'test', loginType: 2, encryptUin: 'encrypted' };
 function setup(handler, session = signed, options = {}) {
@@ -530,6 +530,35 @@ test('artist adds similar artists as a section', async () => {
 
     failSimilar = true;
     assert.deepEqual((await artist({ id: 's1' })).sections, []);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;
+  }
+});
+
+// 首页在推荐歌单和排行榜之后追加新碟上架；新碟接口失败时只丢这一块。
+test('home adds new albums after the browse sections', async () => {
+  const realFetch = globalThis.fetch;
+  const realHost = globalThis.host;
+  let failAlbums = false;
+  globalThis.host = { ...realHost, storage: { get: () => null, set() {}, remove() {} }, t: s => s };
+  globalThis.fetch = async (url, init) => {
+    const { method } = JSON.parse(init.body).req_0;
+    if (failAlbums && method === 'get_new_album_info') throw new Error('network down');
+    const data = {
+      GetRecommendFeed: { List: [] },
+      GetAll: { group: [] },
+      get_new_album_info: { albums: [{ mid: 'a1', name: 'Album', singers: [{ mid: 's1', name: 'A' }] }] },
+    }[method];
+    return new Response(JSON.stringify({ code: 0, req_0: { code: 0, data } }));
+  };
+  try {
+    const page = await home();
+    assert.deepEqual(page.sections.map(s => s.title), ['Featured Playlists', 'Charts', 'New Albums']);
+    assert.deepEqual(page.sections[2].albums.map(a => [a.id, a.artists[0].name]), [['a1', 'A']]);
+
+    failAlbums = true;
+    assert.deepEqual((await home()).sections.map(s => s.title), ['Featured Playlists', 'Charts']);
   } finally {
     globalThis.fetch = realFetch;
     if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;

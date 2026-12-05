@@ -60,7 +60,7 @@ function artistOf(a = {}) {  const mid = a.mid || a.singermid || a.singer_mid ||
 
 function albumOf(a = {}) {
   const mid = a.mid || a.albummid || a.album_mid || a.albumMid || a.albumMID || "";
-  return { id: String(mid), name: a.name || a.title || a.albumname || a.album_name || a.albumName || "", imageUrl: a.albumPic || (mid ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${mid}.jpg` : ""), artists: (a.singer || a.singer_list || []).map(artistOf), released: a.publicTime || a.aDate || a.time_public || "" };
+  return { id: String(mid), name: a.name || a.title || a.albumname || a.album_name || a.albumName || "", imageUrl: a.albumPic || (mid ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${mid}.jpg` : ""), artists: (a.singer || a.singer_list || a.singers || []).map(artistOf), released: a.publicTime || a.aDate || a.time_public || "" };
 }
 
 function trackOf(raw) {
@@ -512,6 +512,14 @@ export function recommendedPlaylists(cards) {
 
 export async function home() {
   const page = await qqBrowse.home();
+  // 新碟上架匿名可查；失败只丢这一块，不影响首页其他内容。
+  try {
+    const data = await rpc("newalbum.NewAlbumServer", "get_new_album_info", { area: 1, num: 12, start: 0 }, { ct: 24, cv: 0 });
+    const albums = (data?.albums || []).map(albumOf).filter(album => album.id);
+    if (albums.length) page.sections.push({ title: host.t("New Albums"), albums });
+  } catch (error) {
+    console.warn(`QQ Music new albums: ${error.message}`);
+  }
   const session = qqReadSession();
   if (!session) return page;
   try {

@@ -14545,7 +14545,7 @@ function artistOf(a = {}) {
 }
 function albumOf(a = {}) {
   const mid = a.mid || a.albummid || a.album_mid || a.albumMid || a.albumMID || "";
-  return { id: String(mid), name: a.name || a.title || a.albumname || a.album_name || a.albumName || "", imageUrl: a.albumPic || (mid ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${mid}.jpg` : ""), artists: (a.singer || a.singer_list || []).map(artistOf), released: a.publicTime || a.aDate || a.time_public || "" };
+  return { id: String(mid), name: a.name || a.title || a.albumname || a.album_name || a.albumName || "", imageUrl: a.albumPic || (mid ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${mid}.jpg` : ""), artists: (a.singer || a.singer_list || a.singers || []).map(artistOf), released: a.publicTime || a.aDate || a.time_public || "" };
 }
 function trackOf(raw) {
   const t = raw.musicData || raw.songInfo || raw.track_info || raw;
@@ -14964,6 +14964,13 @@ function recommendedPlaylists(cards) {
 }
 async function home() {
   const page = await qqBrowse.home();
+  try {
+    const data = await rpc("newalbum.NewAlbumServer", "get_new_album_info", { area: 1, num: 12, start: 0 }, { ct: 24, cv: 0 });
+    const albums = (data?.albums || []).map(albumOf).filter((album2) => album2.id);
+    if (albums.length) page.sections.push({ title: host.t("New Albums"), albums });
+  } catch (error) {
+    console.warn(`QQ Music new albums: ${error.message}`);
+  }
   const session3 = qqReadSession();
   if (!session3) return page;
   try {
