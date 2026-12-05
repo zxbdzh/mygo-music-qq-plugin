@@ -627,6 +627,15 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     }
   }
 
+  // 其他版本（Live、翻唱等）匿名可查，返回完整歌曲对象；排除当前歌曲自身。
+  async function alternatives({ id }) {
+    const key = mid(id);
+    const data = await rpcFn('music.musichallSong.OtherVersionServer', 'GetOtherVersionSongs', { songmid: key });
+    const list = data?.versionList;
+    if (list != null && !Array.isArray(list)) throw new Error('QQ Music: malformed other versions');
+    return (list || []).filter(t => t && typeof t.mid === 'string' && t.mid && t.mid !== key).map(trackOf).filter(track => track.id);
+  }
+
   // 收听历史：按存的 MID 取详情，未登录也能读；个别歌曲下架或接口失败就跳过。
   async function recent() {
     const ids = recentIDs().slice(0, 20);
@@ -966,7 +975,7 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
   }
   return { playlists, playlist, liked, isLiked, like, savedAlbums, saveAlbum, createPlaylist, renamePlaylist, deletePlaylist,
     addToPlaylist: args => editSongs(args, true), removeFromPlaylist: args => editSongs(args, false),
-    played, stopped, similar, recent, postComment, savePlaylist,
+    played, stopped, similar, alternatives, recent, postComment, savePlaylist,
     likeComment, commentsOf, likeCommentOf, postCommentOf };
 }
 
@@ -985,6 +994,7 @@ export const removeFromPlaylist = qqLibrary.removeFromPlaylist;
 export const played = qqLibrary.played;
 export const stopped = qqLibrary.stopped;
 export const similar = qqLibrary.similar;
+export const alternatives = qqLibrary.alternatives;
 export const recent = qqLibrary.recent;
 export const postComment = qqLibrary.postComment;
 export const savePlaylist = qqLibrary.savePlaylist;

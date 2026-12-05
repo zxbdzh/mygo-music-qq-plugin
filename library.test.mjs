@@ -485,3 +485,23 @@ test('liking a song comment uses the praise endpoint', async () => {
   assert.ok(String(requests[0].init.headers.Cookie).includes('10001'));
   assert.equal(calls.length, 0);
 });
+
+// 其他版本按 MID 查询，返回可播放的歌曲并排除当前歌曲自身。
+test('alternatives maps other versions and drops the current song', async () => {
+  const rpcCalls = [];
+  const { lib } = setup(() => { throw new Error('unexpected auth rpc'); }, signed, {
+    rpc: (module, method, param) => {
+      rpcCalls.push({ module, method, param });
+      return { versionList: [{ mid: 'song1', name: 'Song', singer: [] }, { mid: 'song2', name: 'Song (Live)', singer: [{ name: 'A' }] }, { mid: '' }] };
+    },
+  });
+  assert.deepEqual((await lib.alternatives({ id: 'song1' })).map(t => t.id), ['song2']);
+  assert.equal(rpcCalls[0].module, 'music.musichallSong.OtherVersionServer');
+  assert.equal(rpcCalls[0].method, 'GetOtherVersionSongs');
+  assert.deepEqual(rpcCalls[0].param, { songmid: 'song1' });
+});
+
+test('alternatives rejects a malformed version list', async () => {
+  const { lib } = setup(() => { throw new Error('unexpected auth rpc'); }, signed, { rpc: () => ({ versionList: {} }) });
+  await assert.rejects(lib.alternatives({ id: 'song1' }), /malformed other versions/);
+});

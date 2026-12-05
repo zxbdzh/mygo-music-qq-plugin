@@ -15075,6 +15075,13 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
       throw error;
     }
   }
+  async function alternatives2({ id }) {
+    const key = mid(id);
+    const data = await rpcFn("music.musichallSong.OtherVersionServer", "GetOtherVersionSongs", { songmid: key });
+    const list = data?.versionList;
+    if (list != null && !Array.isArray(list)) throw new Error("QQ Music: malformed other versions");
+    return (list || []).filter((t) => t && typeof t.mid === "string" && t.mid && t.mid !== key).map(trackOf2).filter((track) => track.id);
+  }
   async function recent2() {
     const ids = recentIDs().slice(0, 20);
     const rows = await Promise.all(ids.map(async (id) => {
@@ -15422,6 +15429,7 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     played: played2,
     stopped: stopped2,
     similar: similar2,
+    alternatives: alternatives2,
     recent: recent2,
     postComment: postComment2,
     savePlaylist: savePlaylist2,
@@ -15446,6 +15454,7 @@ var removeFromPlaylist = qqLibrary.removeFromPlaylist;
 var played = qqLibrary.played;
 var stopped = qqLibrary.stopped;
 var similar = qqLibrary.similar;
+var alternatives = qqLibrary.alternatives;
 var recent = qqLibrary.recent;
 var postComment = qqLibrary.postComment;
 var savePlaylist = qqLibrary.savePlaylist;
@@ -16234,6 +16243,7 @@ export {
   account,
   addToPlaylist,
   album,
+  alternatives,
   artist,
   browse,
   comments,
