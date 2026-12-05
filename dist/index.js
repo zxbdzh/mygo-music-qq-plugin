@@ -15034,19 +15034,20 @@ async function hotSearchResults(encoded) {
   }
 }
 async function singerList(page) {
-  const [, rawArea, rawSex, rawPage] = page.split(":");
-  const area = singerAreas.some((item) => String(item.id) === rawArea) ? Number(rawArea) : -100;
-  const sex = singerSexes.some((item) => String(item.id) === rawSex) ? Number(rawSex) : -100;
-  const pageNo = Math.max(1, Number(rawPage) || 1);
+  const parts = page.split(":");
+  const at = parts[1] === "a" || parts[1] === "s" ? 2 : 1;
+  const area = singerAreas.some((item) => String(item.id) === parts[at]) ? Number(parts[at]) : -100;
+  const sex = singerSexes.some((item) => String(item.id) === parts[at + 1]) ? Number(parts[at + 1]) : -100;
+  const pageNo = Math.max(1, Number(parts[at + 2]) || 1);
   const num = 80;
   const data = await rpc("music.musichallSinger.SingerList", "GetSingerListIndex", { area, sex, genre: -100, index: -100, sin: (pageNo - 1) * num, num }, { ct: 24, cv: 0 });
   const artists = (data?.singerlist || []).map(artistOf).filter((item) => item.id);
   const total = Number(data?.total);
   const filters = [
-    ...singerAreas.map((item) => ({ title: host.t(item.name), page: `singers:${item.id}:${sex}:1`, active: item.id === area })),
-    ...singerSexes.map((item) => ({ title: host.t(item.name), page: `singers:${area}:${item.id}:1`, active: item.id === sex }))
+    ...singerAreas.map((item) => ({ title: host.t(item.name), page: `singers:a:${item.id}:${sex}:1`, active: item.id === area })),
+    ...singerSexes.map((item) => ({ title: host.t(item.name), page: `singers:s:${area}:${item.id}:1`, active: item.id === sex }))
   ];
-  const more = Number.isFinite(total) && pageNo * num < total ? `singers:${area}:${sex}:${pageNo + 1}` : "";
+  const more = Number.isFinite(total) && pageNo * num < total ? `singers:a:${area}:${sex}:${pageNo + 1}` : "";
   return { title: host.t("Singers"), sections: [{ title: host.t("Singers"), filters, artists, morePage: more, empty: host.t("No singers") }] };
 }
 var comments = qqBrowse.comments;

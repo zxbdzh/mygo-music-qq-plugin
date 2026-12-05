@@ -595,11 +595,12 @@ test('browse serves hot search, its results and singer categories', async () => 
     assert.equal(results.title, '晴天');
     assert.deepEqual(results.sections[0].tracks.map(t => t.id), ['song1']);
 
-    const singers = await browse({ page: 'singers:200:0:1' });
+    const singers = await browse({ page: 'singers:a:200:0:1' });
     assert.deepEqual(singers.sections[0].artists.map(a => a.id), ['s1']);
     assert.equal(singers.sections[0].filters.length, 10);
     assert.deepEqual(singers.sections[0].filters.filter(f => f.active).map(f => f.title), ['Mainland', 'Male']);
-    assert.equal(singers.sections[0].morePage, 'singers:200:0:2');
+    assert.equal(new Set(singers.sections[0].filters.map(f => f.page)).size, 10);
+    assert.equal(singers.sections[0].morePage, 'singers:a:200:0:2');
   } finally {
     globalThis.fetch = realFetch;
     if (realHost === undefined) delete globalThis.host; else globalThis.host = realHost;
