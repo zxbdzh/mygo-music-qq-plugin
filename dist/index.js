@@ -14493,6 +14493,208 @@ async function externalStream(id, quality) {
   return null;
 }
 
+// listen.js
+var REPORT_URL = "https://a.y.qq.com/me/report";
+var CREDENTIAL_KEY = "qqmusicApiKey";
+var SKILL_VERSION = "0.0.3";
+var CHINA_OFFSET_MS = 8 * 60 * 60 * 1e3;
+var KEY_FORMAT = /^qmk-[A-Za-z0-9_-]+$/;
+var MID_FORMAT = /^[A-Za-z0-9]{1,64}$/;
+var footprints = [
+  // data 是回包里对应时间维度的字段名；月报没有时长字段，只取官方 Top 榜。
+  { key: "d", name: "Today", data: "dayData", songs: "Today's Top Songs", artists: "Today's Top Artists", songsOf: (data) => data.songListen, artistsOf: (data) => data.singerListen },
+  { key: "w", name: "This Week", data: "weekData", songs: "This Week's Top Songs", artists: "This Week's Top Artists", songsOf: (data) => data.songListen, artistsOf: (data) => data.singerListen },
+  { key: "m", name: "This Month", data: "monthData", songs: "This Month's Top Songs", artists: "This Month's Top Artists", songsOf: (data) => data.topSong, artistsOf: (data) => data.topSinger }
+];
+function apiKeyState() {
+  if (!host.credentials || typeof host.credentials.get !== "function") return { state: "unsupported", key: "" };
+  let value;
+  try {
+    value = host.credentials.get(CREDENTIAL_KEY);
+  } catch {
+    return { state: "unavailable", key: "" };
+  }
+  const key = typeof value === "string" ? value.trim() : "";
+  if (!key) return { state: "missing", key: "" };
+  return KEY_FORMAT.test(key) ? { state: "ok", key } : { state: "invalid", key: "" };
+}
+function keyProblem(state) {
+  switch (state) {
+    case "invalid":
+      return host.t("The QQ Music API Key in the system credential store is not valid; it should start with qmk-");
+    case "unsupported":
+      return host.t("This app version cannot read the system credential store");
+    case "unavailable":
+      return host.t("The system credential store is unavailable");
+    default:
+      return host.t("Add the QQ Music API Key to the system credential store to see your listening footprint (see the README)");
+  }
+}
+function chinaDate(now) {
+  const local = new Date(now + CHINA_OFFSET_MS);
+  return { year: local.getUTCFullYear(), month: local.getUTCMonth(), day: local.getUTCDate(), weekday: local.getUTCDay() };
+}
+function chinaMidnightSeconds(date, dayDelta = 0) {
+  return Math.floor((Date.UTC(date.year, date.month, date.day + dayDelta) - CHINA_OFFSET_MS) / 1e3);
+}
+function reportStart(timeKey, now) {
+  if (timeKey === "m") return void 0;
+  const today = chinaDate(now);
+  if (timeKey === "d") return chinaMidnightSeconds(today);
+  return chinaMidnightSeconds(today, -((today.weekday + 6) % 7));
+}
+function reportFailure(code, status2) {
+  const error = new Error(code);
+  error.reportCode = code;
+  if (Number.isInteger(status2) && status2 >= 100 && status2 <= 599) error.reportStatus = status2;
+  return error;
+}
+async function reportRequest(timeKey, key, now = Date.now()) {
+  const params = { timeKey };
+  const startTime = reportStart(timeKey, now);
+  if (startTime !== void 0) params.startTime = startTime;
+  const response = await fetch(REPORT_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ params, comm: { skill_version: SKILL_VERSION } })
+  });
+  if (!response.ok) {
+    const code = response.status === 401 || response.status === 403 ? "setup" : "http";
+    throw reportFailure(code, response.status);
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    throw reportFailure("malformed");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw reportFailure("malformed");
+  const ret = Number(body.ret ?? 0), sub = Number(body.sub_ret ?? 0);
+  if (ret !== 0 || sub !== 0) throw reportFailure("business");
+  return body;
+}
+function reportLogLine(error) {
+  const code = error?.reportCode ?? "network";
+  const status2 = error?.reportStatus;
+  return `QQ Music listening footprint failed: ${code}${status2 ? ` (HTTP ${status2})` : ""}`;
+}
+function durationText(seconds) {
+  const zh = typeof host.language === "function" && host.language() === "zh-CN";
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  if (total < 60) return zh ? `${total} \u79D2` : `${total} sec`;
+  const minutes = Math.round(total / 60);
+  if (minutes < 60) return zh ? `${minutes} \u5206\u949F` : `${minutes} min`;
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  if (zh) return rest ? `${hours} \u5C0F\u65F6 ${rest} \u5206\u949F` : `${hours} \u5C0F\u65F6`;
+  return rest ? `${hours} hr ${rest} min` : `${hours} hr`;
+}
+function hourText(hour) {
+  return typeof host.language === "function" && host.language() === "zh-CN" ? `${hour} \u70B9` : `${String(hour).padStart(2, "0")}:00`;
+}
+function daysText(days) {
+  return typeof host.language === "function" && host.language() === "zh-CN" ? `${days} \u5929` : `${days} days`;
+}
+function reportTracks(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((row) => {
+    const id = String(row?.songMid || "");
+    const name = String(row?.songName || "");
+    if (!MID_FORMAT.test(id) || !name) return null;
+    const artistId = String(row?.singerMid || "");
+    const artistName = String(row?.singerName || "");
+    return {
+      id,
+      name,
+      artists: artistName ? [{ id: artistId, name: artistName }] : [],
+      album: { id: "", name: "", imageUrl: "" },
+      duration: 0,
+      playCount: Math.max(0, Number(row?.sum) || 0),
+      url: `https://y.qq.com/n/ryqq/songDetail/${id}`
+    };
+  }).filter(Boolean);
+}
+function reportArtists(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((row) => {
+    const id = String(row?.singerMid || "");
+    const name = String(row?.singerName || "");
+    if (!MID_FORMAT.test(id) || !name) return null;
+    const seconds = reportNumber(row?.sum);
+    return {
+      title: name,
+      subtitle: Number.isFinite(seconds) && seconds > 0 ? durationText(seconds) : "",
+      imageUrl: `https://y.gtimg.cn/music/photo_new/T001R300x300M000${id}.jpg`,
+      page: `artist:${id}`
+    };
+  }).filter(Boolean);
+}
+function reportNumber(value) {
+  return value == null || value === "" ? NaN : Number(value);
+}
+function footprintStats(footprint, data) {
+  if (footprint.key === "d") {
+    const seconds = reportNumber(data.listenTime);
+    if (!Number.isFinite(seconds) || seconds < 0) return [];
+    const hour2 = reportNumber(data.activeHour);
+    return [{
+      // 日报的 listenTime 是当天总秒数，不是均值。
+      label: host.t("Today's listening"),
+      value: durationText(seconds),
+      hint: Number.isInteger(hour2) && hour2 >= 0 && hour2 <= 23 ? `${host.t("Active hour")} ${hourText(hour2)}` : ""
+    }];
+  }
+  if (footprint.key === "w") {
+    const seconds = reportNumber(data.listenTime);
+    if (!Number.isFinite(seconds) || seconds < 0) return [];
+    return [{ label: host.t("Weekly daily average"), value: durationText(seconds) }];
+  }
+  const stats = [];
+  const hour = reportNumber(data.preferHour?.preferHour);
+  if (Number.isInteger(hour) && hour >= 0 && hour <= 23) stats.push({ label: host.t("Favorite hour"), value: hourText(hour) });
+  const streak = reportNumber(data.consDays?.conDays);
+  if (Number.isInteger(streak) && streak > 0) stats.push({ label: host.t("Listening streak"), value: daysText(streak) });
+  return stats;
+}
+async function listeningFootprint(page, now = Date.now()) {
+  const title = host.t("Listening Footprint");
+  const spec = page.startsWith("listen:") ? page.slice(7) : "";
+  const footprint = footprints.find((item) => item.key === spec) || footprints[0];
+  const filters = footprints.map((item) => ({ title: host.t(item.name), page: `listen:${item.key}`, active: item.key === footprint.key }));
+  const sections = [{ filters }];
+  const apiKey = apiKeyState();
+  if (apiKey.state !== "ok") {
+    sections.push({ empty: keyProblem(apiKey.state) });
+    return { title, sections };
+  }
+  let report;
+  try {
+    report = await reportRequest(footprint.key, apiKey.key, now);
+  } catch (error) {
+    console.warn(reportLogLine(error));
+    sections.push({
+      empty: error?.reportCode === "setup" ? host.t("QQ Music rejected the API Key; update it in the system credential store") : host.t("Listening footprint is unavailable right now")
+    });
+    return { title, sections };
+  }
+  const data = report[footprint.data];
+  if (data == null) {
+    sections.push({ empty: host.t("No listening data for this period") });
+    return { title, sections };
+  }
+  if (typeof data !== "object" || Array.isArray(data)) {
+    sections.push({ empty: host.t("Listening footprint is unavailable right now") });
+    return { title, sections };
+  }
+  const stats = footprintStats(footprint, data);
+  if (stats.length) sections.push({ stats });
+  const artists = reportArtists(footprint.artistsOf(data));
+  if (artists.length) sections.push({ title: host.t(footprint.artists), links: artists, columns: 4 });
+  const tracks = reportTracks(footprint.songsOf(data));
+  if (tracks.length) sections.push({ title: host.t(footprint.songs), tracks });
+  if (sections.length === 1) sections.push({ empty: host.t("No listening data for this period") });
+  return { title, sections };
+}
+
 // index.js
 var API = "https://u.y.qq.com/cgi-bin/musicu.fcg";
 var headers = { "Content-Type": "application/json", "Referer": "https://y.qq.com/", "User-Agent": "Mozilla/5.0" };
@@ -15007,6 +15209,7 @@ async function browse({ page }) {
   if (page === "hot") return hotSearch();
   if (page.startsWith("search:")) return hotSearchResults(page.slice(7));
   if (page === "stats" || page.startsWith("stats:")) return listeningStats(page);
+  if (page === "listen" || page.startsWith("listen:")) return listeningFootprint(page);
   if (page === "gene" || page.startsWith("gene:")) return musicGene(page);
   if (page.startsWith("artist:")) return artistBrowse(decodeURIComponent(page.slice(7)));
   return qqBrowse.browse({ page });

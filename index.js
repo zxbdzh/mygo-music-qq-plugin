@@ -3,6 +3,7 @@ import { wechatSignIn, wechatDeviceComm, refreshWechatSession } from './auth-wec
 import { decodeQR } from './qr.js';
 import { wechatRandom, wechatCookieFetch } from './wechat-host.js';
 import { externalStream } from './external-source.js';
+import { listeningFootprint } from './listen.js';
 
 const API = "https://u.y.qq.com/cgi-bin/musicu.fcg";
 const headers = { "Content-Type": "application/json", "Referer": "https://y.qq.com/", "User-Agent": "Mozilla/5.0" };
@@ -564,6 +565,7 @@ export async function browse({ page }) {
   if (page === "hot") return hotSearch();
   if (page.startsWith("search:")) return hotSearchResults(page.slice(7));
   if (page === "stats" || page.startsWith("stats:")) return listeningStats(page);
+  if (page === "listen" || page.startsWith("listen:")) return listeningFootprint(page);
   if (page === "gene" || page.startsWith("gene:")) return musicGene(page);
   if (page.startsWith("artist:")) return artistBrowse(decodeURIComponent(page.slice(7)));
   return qqBrowse.browse({ page });
