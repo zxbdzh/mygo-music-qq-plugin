@@ -14662,6 +14662,8 @@ async function statistics({ period } = {}) {
   const songs = spec.songsOf(data) || [];
   const topSongs = songs.filter((row) => row?.songName).slice(0, 20).map((row) => {
     const item = { name: String(row.songName) };
+    const songId = String(row?.songMid || "");
+    if (MID_FORMAT.test(songId)) item.id = songId;
     const plays = reportNumber(row.sum);
     if (Number.isFinite(plays) && plays > 0) item.plays = plays;
     return item;
@@ -14671,6 +14673,7 @@ async function statistics({ period } = {}) {
   const topArtists = artists.filter((row) => row?.singerName).slice(0, 20).map((row) => {
     const item = { name: String(row.singerName) };
     const id = String(row?.singerMid || "");
+    if (MID_FORMAT.test(id)) item.id = id;
     if (MID_FORMAT.test(id)) item.cover = `https://y.gtimg.cn/music/photo_new/T001R300x300M000${id}.jpg`;
     const played2 = reportNumber(row.sum);
     if (Number.isFinite(played2) && played2 >= 0) item.ms = Math.round(played2 * 1e3);
