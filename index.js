@@ -3,7 +3,10 @@ import { wechatSignIn, wechatDeviceComm, refreshWechatSession } from './auth-wec
 import { decodeQR } from './qr.js';
 import { wechatRandom, wechatCookieFetch } from './wechat-host.js';
 import { externalStream } from './external-source.js';
-import { listeningFootprint } from './listen.js';
+import { listeningFootprint, statistics } from './listen.js';
+
+// 统计导出给宿主新协议用；足迹页保持原样。
+export { statistics };
 
 const API = "https://u.y.qq.com/cgi-bin/musicu.fcg";
 const headers = { "Content-Type": "application/json", "Referer": "https://y.qq.com/", "User-Agent": "Mozilla/5.0" };

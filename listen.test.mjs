@@ -249,3 +249,49 @@ test('failure logs keep fixed categories and never echo raw errors, URLs, bodies
   assert.match(log, /failed: malformed/);
   assert.match(log, /failed: http \(HTTP 500\)/);
 });
+
+test('statistics exports numeric totals without inventing a weekly total', async () => {
+  credentials.set('qqmusicApiKey', fixtureKey);
+  respond = () => response({ ret: 0, sub_ret: 0, dayData: {
+    listenTime: 3725, activeHour: 21,
+    singerListen: [{ singerMid: 'singerA', singerName: 'Artist A', sum: 1200 }],
+    songListen: [song('songA', 'Song A', 6)],
+  } });
+  const today = await at('2026-12-07T00:30:00+08:00', () => plugin.statistics({ period: 'today' }));
+  assert.equal(today.schema, 1);
+  assert.deepEqual(today.periods, ['today', 'week', 'month']);
+  assert.equal(today.totalMs, 3725 * 1000);
+  assert.equal(today.dailyAverageMs, undefined);
+  assert.equal(today.peakHour, 21);
+  assert.equal(today.topSongs[0].name, 'Song A');
+  assert.equal(today.topSongs[0].plays, 6);
+  assert.equal(today.topArtists[0].name, 'Artist A');
+  assert.equal(today.topArtists[0].ms, 1200 * 1000);
+
+  respond = () => response({ ret: 0, weekData: { listenTime: 1800 } });
+  const week = await plugin.statistics({ period: 'week' });
+  // 周报的 listenTime 是日均秒，只能放进 dailyAverageMs。
+  assert.equal(week.dailyAverageMs, 1800 * 1000);
+  assert.equal(week.totalMs, undefined);
+});
+
+test('statistics keeps month facts and top lists without a made-up total', async () => {
+  credentials.set('qqmusicApiKey', fixtureKey);
+  respond = () => response({ ret: 0, monthData: {
+    topSong: [song('songM', 'Song M', 9)],
+    topSinger: [{ singerMid: 'singerM', singerName: 'Artist M', sum: 3600 }],
+    preferHour: { preferHour: 22 },
+    consDays: { conDays: 5 },
+  } });
+  const stats = await plugin.statistics({ period: 'month' });
+  assert.equal(stats.totalMs, undefined);
+  assert.equal(stats.dailyAverageMs, undefined);
+  assert.equal(stats.peakHour, 22);
+  assert.equal(stats.longestStreakDays, 5);
+  assert.equal(stats.topSongs[0].plays, 9);
+  assert.equal(stats.topArtists[0].ms, 3600 * 1000);
+});
+
+test('statistics reports a missing key instead of an empty success', async () => {
+  await assert.rejects(() => plugin.statistics({ period: 'today' }), /credential store/);
+});

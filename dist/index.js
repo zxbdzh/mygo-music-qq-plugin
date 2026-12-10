@@ -14631,6 +14631,52 @@ function reportArtists(rows) {
 function reportNumber(value) {
   return value == null || value === "" ? NaN : Number(value);
 }
+async function statistics({ period } = {}) {
+  const selected = ["today", "week", "month"].includes(period) ? period : "today";
+  const stats = { schema: 1, periods: ["today", "week", "month"], period: selected };
+  const apiKey = apiKeyState();
+  if (apiKey.state !== "ok") throw new Error(keyProblem(apiKey.state));
+  const key = { today: "d", week: "w", month: "m" }[selected];
+  const spec = footprints.find((item) => item.key === key);
+  let report;
+  try {
+    report = await reportRequest(key, apiKey.key);
+  } catch (error) {
+    console.warn(reportLogLine(error));
+    throw new Error(error?.reportCode === "setup" ? host.t("QQ Music rejected the API Key; update it in the system credential store") : host.t("Listening footprint is unavailable right now"));
+  }
+  const data = report[spec.data];
+  if (data == null) return stats;
+  if (typeof data !== "object" || Array.isArray(data)) return stats;
+  const seconds = reportNumber(data.listenTime);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    if (selected === "today") stats.totalMs = Math.round(seconds * 1e3);
+    else if (selected === "week") stats.dailyAverageMs = Math.round(seconds * 1e3);
+  }
+  const hour = reportNumber(selected === "month" ? data.preferHour?.preferHour : data.activeHour);
+  if (Number.isInteger(hour) && hour >= 0 && hour <= 23) stats.peakHour = hour;
+  if (selected === "month") {
+    const streak = reportNumber(data.consDays?.conDays);
+    if (Number.isInteger(streak) && streak > 0) stats.longestStreakDays = streak;
+  }
+  const songs = spec.songsOf(data) || [];
+  const topSongs = songs.filter((row) => row?.songName).slice(0, 20).map((row) => {
+    const item = { name: String(row.songName) };
+    const plays = reportNumber(row.sum);
+    if (Number.isFinite(plays) && plays > 0) item.plays = plays;
+    return item;
+  });
+  if (topSongs.length) stats.topSongs = topSongs;
+  const artists = spec.artistsOf(data) || [];
+  const topArtists = artists.filter((row) => row?.singerName).slice(0, 20).map((row) => {
+    const item = { name: String(row.singerName) };
+    const played2 = reportNumber(row.sum);
+    if (Number.isFinite(played2) && played2 >= 0) item.ms = Math.round(played2 * 1e3);
+    return item;
+  });
+  if (topArtists.length) stats.topArtists = topArtists;
+  return stats;
+}
 function footprintStats(footprint, data) {
   if (footprint.key === "d") {
     const seconds = reportNumber(data.listenTime);
@@ -16666,6 +16712,7 @@ export {
   similar,
   stationNext,
   stations,
+  statistics,
   stopped,
   stream,
   suggest
