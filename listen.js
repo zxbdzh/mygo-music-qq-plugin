@@ -221,6 +221,9 @@ export async function statistics({ period } = {}) {
   const artists = spec.artistsOf(data) || [];
   const topArtists = artists.filter(row => row?.singerName).slice(0, 20).map(row => {
     const item = { name: String(row.singerName) };
+    const id = String(row?.singerMid || "");
+    // 官方歌手页的同一张头像，缺失时让宿主退回首字头像。
+    if (MID_FORMAT.test(id)) item.cover = `https://y.gtimg.cn/music/photo_new/T001R300x300M000${id}.jpg`;
     const played = reportNumber(row.sum);
     // 歌手条目的 sum 是听歌秒数，不是播放次数。
     if (Number.isFinite(played) && played >= 0) item.ms = Math.round(played * 1000);

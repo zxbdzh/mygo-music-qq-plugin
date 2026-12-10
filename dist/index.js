@@ -14670,6 +14670,8 @@ async function statistics({ period } = {}) {
   const artists = spec.artistsOf(data) || [];
   const topArtists = artists.filter((row) => row?.singerName).slice(0, 20).map((row) => {
     const item = { name: String(row.singerName) };
+    const id = String(row?.singerMid || "");
+    if (MID_FORMAT.test(id)) item.cover = `https://y.gtimg.cn/music/photo_new/T001R300x300M000${id}.jpg`;
     const played2 = reportNumber(row.sum);
     if (Number.isFinite(played2) && played2 >= 0) item.ms = Math.round(played2 * 1e3);
     return item;

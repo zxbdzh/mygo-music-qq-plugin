@@ -267,6 +267,7 @@ test('statistics exports numeric totals without inventing a weekly total', async
   assert.equal(today.topSongs[0].plays, 6);
   assert.equal(today.topArtists[0].name, 'Artist A');
   assert.equal(today.topArtists[0].ms, 1200 * 1000);
+  assert.match(today.topArtists[0].cover, /T001R300x300M000singerA/);
 
   respond = () => response({ ret: 0, weekData: { listenTime: 1800 } });
   const week = await plugin.statistics({ period: 'week' });
