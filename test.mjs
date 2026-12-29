@@ -216,7 +216,8 @@ test('home adds the signed-in recommendation feed', async () => {
     throw new Error(`Unexpected request: ${req.method}`);
   };
   const result = await plugin.home();
-  assert.equal(result.sections[0].playlists[0].id, '100');
+  // 首页还会在推荐歌单之前插入电台和听歌资料。
+  assert.equal(result.sections.find(section => section.playlists?.length)?.playlists[0].id, '100');
 });
 
 test('Daily 30 comes first in recommended playlists', () => {

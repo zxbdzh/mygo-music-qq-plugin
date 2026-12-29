@@ -80,6 +80,46 @@ test('playlist edit resolves owned directory and rejects system lists', async ()
   assert.equal(calls.filter(c => c.method === 'AddSonglist').length, 1);
 });
 
+// 两次同单读取只翻一轮，排序响应按各自的已有资料筛选，失败后允许重查。
+test('playlistOrder shares pages, filters known MIDs and retries incomplete reads', async () => {
+  let reads = 0;
+  const { lib } = setup((method, p) => {
+    assert.equal(method, 'CgiGetDiss');
+    if (++reads === 1) return { songlist: [], hasmore: 1 };
+    return p.song_begin ? { songlist: [{ mid: 'a' }] } : { songlist: [{ mid: 'b' }], hasmore: 1 };
+  });
+  await assert.rejects(lib.playlistOrder({ id: '900' }), /incomplete/);
+  const [x, y] = await Promise.all(['b', 'a'].map(mid => lib.playlistOrder({ id: '900', known: [mid] })));
+  assert.equal(reads, 3);
+  assert.deepEqual(x.ids, ['b', 'a']);
+  assert.deepEqual([x.tracks[0].id, y.tracks[0].id], ['a', 'b']);
+  assert.equal(x.tracks.length, 1);
+});
+
+// 普通歌单与红心独立；写红心前后必须使用真实状态，切换账号后不沿用旧结果。
+test('heart reads are shared and isolated from playlist edits and account changes', async () => {
+  let heart = false, reads = 0;
+  const session = { ...signed };
+  const { lib } = setup(method => {
+    if (method === 'IsSongFanByMid') { reads++; return { m_fan: { a: heart } }; }
+    if (method === 'GetPlaylistByUin') return { v_playlist: [own] };
+    if (method === 'get_song_detail_yqq') return { track_info: { mid: 'a', id: 42 } };
+    if (method === 'AddSonglist') { heart = true; return ok; }
+    if (method === 'DelSonglist') return ok;
+    throw new Error(method);
+  }, session);
+  const ask = () => lib.isLiked({ ids: ['a'] });
+  await Promise.all([ask(), ask()]);
+  await lib.removeFromPlaylist({ id: '900', trackIds: ['a'] });
+  assert.equal((await ask()).a, false);
+  assert.equal(reads, 1);
+  await lib.like({ id: 'a', on: true });
+  assert.equal((await ask()).a, true);
+  assert.equal(reads, 4);
+  session.musicid = '20002';
+  heart = false;
+  assert.equal((await ask()).a, false);
+});
 test('owned and saved playlists load every authenticated page before public CGI', async () => {
   const { lib } = setup((method, p) => {
     if (method === 'GetPlaylistByUin') return { v_playlist: [own] };
@@ -123,6 +163,49 @@ test('failed or incomplete writes are errors', async () => {
   await assert.rejects(lib.removeFromPlaylist({ id: '900', trackIds: ['song1'] }), /confirm/);
 });
 
+test('a deleted playlist cannot reuse its in-flight order', async () => {
+  let release, start, deleted = false;
+  const ready = new Promise(resolve => { start = resolve; });
+  const { lib } = setup(method => {
+    if (method === 'GetPlaylistByUin') return { v_playlist: deleted ? [] : [own] };
+    if (method === 'DelPlaylist') {
+      deleted = true;
+      return { retCode: 0, result: { tid: 900, dirId: 12, updateTime: 0 } };
+    }
+    if (deleted) throw new Error('gone');
+    return new Promise(resolve => { release = resolve; start(); });
+  });
+  const pending = lib.playlistOrder({ id: '900' });
+  await ready;
+  await lib.deletePlaylist({ id: '900' });
+  release({ songlist: [{ mid: 'a' }] });
+  await assert.rejects(pending, /library changed/);
+  await assert.rejects(lib.playlistOrder({ id: '900' }), /gone/);
+});
+
+test('a late heart write cannot evict the next account’s pending check', async () => {
+  let session = signed, finishWrite, finishRead, started, reading;
+  const writing = new Promise(resolve => { started = resolve; });
+  const checking = new Promise(resolve => { reading = resolve; });
+  const lib = createLibrary({
+    qqReadSession: () => session,
+    qqAuthRpc: async (_, method, param, s) => {
+      if (s !== signed) return new Promise(resolve => { finishRead = resolve; reading(); });
+      if (method === 'IsSongFanByMid') return { m_fan: { a: !!finishWrite } };
+      if (method === 'get_song_detail_yqq') return { track_info: { mid: 'a', id: 42 } };
+      return new Promise(resolve => { finishWrite = resolve; started(); });
+    },
+  });
+  const pending = lib.like({ id: 'a', on: true });
+  await writing;
+  session = { ...signed, musicid: '20002' };
+  const next = lib.isLiked({ ids: ['a'] });
+  await checking;
+  finishWrite(ok);
+  await pending;
+  finishRead({ m_fan: { a: false } });
+  assert.deepEqual(await next, { a: false });
+});
 test('create and delete verify the account playlist listing', async () => {
   let entries = [];
   const { lib } = setup(method => {
