@@ -183,6 +183,25 @@ test('a deleted playlist cannot reuse its in-flight order', async () => {
   await assert.rejects(lib.playlistOrder({ id: '900' }), /gone/);
 });
 
+// 两个账号在同一轮进入 account，旧操作恢复执行时不能获取新账号的缓存。
+test('a switch between account resolution and its caller keeps the new heart batch', async () => {
+  let session = signed, reads = 0;
+  const lib = createLibrary({
+    qqReadSession: () => session,
+    qqAuthRpc: async (_, method, param, s) => {
+      assert.equal(method, 'IsSongFanByMid');
+      if (s !== signed) reads++;
+      return { m_fan: { a: s === signed } };
+    },
+  });
+  const old = lib.like({ id: 'a', on: true });
+  session = { ...signed, musicid: '20002' };
+  const ask = () => lib.isLiked({ ids: ['a'] });
+  const [, current] = await Promise.all([old, ask()]);
+  assert.equal(current.a, false);
+  assert.equal((await ask()).a, false);
+  assert.equal(reads, 1);
+});
 test('a late heart write cannot evict the next account’s pending check', async () => {
   let session = signed, finishWrite, finishRead, started, reading;
   const writing = new Promise(resolve => { started = resolve; });

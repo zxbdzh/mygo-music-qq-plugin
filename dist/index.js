@@ -15414,10 +15414,13 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     }
   }
   async function account2(optional = false) {
+    return (await libraryAccess(optional)).s;
+  }
+  async function libraryAccess(optional = false) {
     const s = await qqReadSession2();
     if (!s || !/^\d+$/.test(String(s.musicid || "")) || !s.musickey || !s.loginType) {
       clearReads();
-      if (optional) return null;
+      if (optional) return { s: null, mine: reads };
       const error = new Error("QQ Music login required");
       error.code = "signIn";
       throw error;
@@ -15426,7 +15429,7 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
       clearReads();
       reader = s.musicid;
     }
-    return s;
+    return { s, mine: reads };
   }
   const call = (s, module, method, param) => qqAuthRpc2(module, method, param, s);
   function idNumber(value, what) {
@@ -15454,7 +15457,8 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     reads = /* @__PURE__ */ new Map();
     reader = void 0;
   }
-  function shared(s, key, load, ttl = 0) {
+  function shared({ s, mine }, key, load, ttl = 0) {
+    if (reads !== mine) throw Object.assign(new Error("QQ Music library changed"), { stale: true });
     const old = reads.get(key);
     if (old && (!old.done || Date.now() < old.until)) return old.promise;
     const entry = {};
@@ -15777,28 +15781,29 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     throw new Error("QQ Music favorite playlists incomplete");
   }
   async function liked2({ offset = 0 } = {}) {
-    const s = await account2();
+    const access = await libraryAccess(), { s } = access;
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("Invalid offset");
-    const { tracks } = await shared(s, "liked:" + offset, async () => allSongs(s, 0, 201, await encrypted(s), offset));
+    const { tracks } = await shared(access, "liked:" + offset, async () => allSongs(s, 0, 201, await encrypted(s), offset));
     return offset ? { tracks, more: false } : { tracks, total: tracks.length, more: false };
   }
-  function orderedSongs(s, pid) {
-    return shared(s, "playlist:" + pid, async () => allSongs(s, pid, 0, await encrypted(s)));
+  function orderedSongs(access, pid) {
+    const { s } = access;
+    return shared(access, "playlist:" + pid, async () => allSongs(s, pid, 0, await encrypted(s)));
   }
   async function playlistOrder2({ id, known = [], liked: liked3 = false }) {
     if (liked3 || !Array.isArray(known)) throw new Error("Invalid QQ Music playlist order request");
     const pid = idNumber(id, "playlist ID");
-    const { tracks } = await orderedSongs(await account2(), pid);
+    const { tracks } = await orderedSongs(await libraryAccess(), pid);
     const cached = new Set(known);
     return { ids: tracks.map((t) => t.id), tracks: tracks.filter((t) => !cached.has(t.id)) };
   }
   async function playlist2({ id }) {
     const pid = idNumber(id, "playlist ID");
-    const s = await account2();
+    const access = await libraryAccess(), { s } = access;
     const entry = (await owned(s)).find((p) => String(p.tid) === String(pid));
     if ((await account2(true))?.musicid !== s.musicid) throw new Error("QQ Music library changed");
     try {
-      const { first, tracks } = await orderedSongs(s, pid);
+      const { first, tracks } = await orderedSongs(access, pid);
       return { ...asPlaylist({ ...first.dirinfo || {}, tid: pid }, !!entry && editable(entry)), trackCount: tracks.length, tracks };
     } catch (error) {
       if (entry || error.stale || error.code === "signIn") throw error;
@@ -15810,16 +15815,15 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
   }
   async function isLiked2({ ids }) {
     if (!Array.isArray(ids)) throw new Error("Invalid song IDs");
-    const s = await account2(true);
+    const access = await libraryAccess(true), { s } = access;
     if (!s) return Object.fromEntries(ids.map((id) => [id, false]));
     ids.forEach(mid);
-    return shared(s, "heart:" + [...new Set(ids)].sort().join(","), () => status2(s, ids), 3e4);
+    return shared(access, "heart:" + [...new Set(ids)].sort().join(","), () => status2(s, ids), 3e4);
   }
   async function like2({ id, on }) {
-    const s = await account2();
+    const { s, mine } = await libraryAccess();
     mid(id);
     if (typeof on !== "boolean") throw new Error("Invalid liked state");
-    const mine = reads;
     if ((await status2(s, [id]))[id] === on) {
       forgetHearts(mine);
       return;
@@ -15858,7 +15862,7 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     if (after.title !== name || after.desc !== before.desc || after.picurl !== before.picurl || Number(after.dir_show) !== Number(before.dir_show)) throw new Error("QQ Music did not confirm playlist settings");
   }
   async function deletePlaylist2({ id }) {
-    const s = await account2(), mine = reads, p = await ordinary(s, id);
+    const { s, mine } = await libraryAccess(), p = await ordinary(s, id);
     try {
       const result = await write(s, "music.musicasset.PlaylistBaseWrite", "DelPlaylist", { dirId: p.dir });
       confirm(result, p);
@@ -15868,7 +15872,7 @@ function createLibrary({ qqAuthRpc: qqAuthRpc2, qqReadSession: qqReadSession2, q
     }
   }
   async function editSongs({ id, trackIds }, add) {
-    const s = await account2(), mine = reads;
+    const { s, mine } = await libraryAccess();
     if (!Array.isArray(trackIds) || !trackIds.length || trackIds.length > 100) throw new Error("Select 1-100 songs");
     trackIds.forEach(mid);
     const p = await ordinary(s, id);

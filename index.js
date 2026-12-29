@@ -748,10 +748,14 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     try { recentStore.set(recentKey, [id, ...recentIDs().filter(x => x !== id)].slice(0, recentLimit)); } catch { /* 历史只是便利，写不进去不影响播放。 */ }
   }
   async function account(optional = false) {
+    return (await libraryAccess(optional)).s;
+  }
+  // 账号与它的缓存必须在同一轮读取中配对，不能等调用方恢复执行后再取全局缓存。
+  async function libraryAccess(optional = false) {
     const s = await qqReadSession();
     if (!s || !/^\d+$/.test(String(s.musicid || '')) || !s.musickey || !s.loginType) {
       clearReads();
-      if (optional) return null;
+      if (optional) return { s: null, mine: reads };
       const error = new Error('QQ Music login required');
       error.code = 'signIn';
       throw error;
@@ -760,7 +764,7 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
       clearReads();
       reader = s.musicid;
     }
-    return s;
+    return { s, mine: reads };
   }
   const call = (s, module, method, param) => qqAuthRpc(module, method, param, s);
   function idNumber(value, what) {
@@ -791,7 +795,8 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     reads = new Map();
     reader = undefined;
   }
-  function shared(s, key, load, ttl = 0) {
+  function shared({ s, mine }, key, load, ttl = 0) {
+    if (reads !== mine) throw Object.assign(new Error('QQ Music library changed'), { stale: true });
     const old = reads.get(key);
     if (old && (!old.done || Date.now() < old.until)) return old.promise;
     const entry = {};
@@ -1133,29 +1138,30 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     throw new Error('QQ Music favorite playlists incomplete');
   }
   async function liked({ offset = 0 } = {}) {
-    const s = await account();
+    const access = await libraryAccess(), { s } = access;
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid offset');
-    const { tracks } = await shared(s, 'liked:' + offset, async () => allSongs(s, 0, 201, await encrypted(s), offset));
+    const { tracks } = await shared(access, 'liked:' + offset, async () => allSongs(s, 0, 201, await encrypted(s), offset));
     return offset ? { tracks, more: false } : { tracks, total: tracks.length, more: false };
   }
-  function orderedSongs(s, pid) {
-    return shared(s, 'playlist:' + pid, async () => allSongs(s, pid, 0, await encrypted(s)));
+  function orderedSongs(access, pid) {
+    const { s } = access;
+    return shared(access, 'playlist:' + pid, async () => allSongs(s, pid, 0, await encrypted(s)));
   }
   async function playlistOrder({ id, known = [], liked = false }) {
     // 201 是独立的喜欢入口；公开预览可能截断，不可替换完整缓存。
     if (liked || !Array.isArray(known)) throw new Error('Invalid QQ Music playlist order request');
     const pid = idNumber(id, 'playlist ID');
-    const { tracks } = await orderedSongs(await account(), pid);
+    const { tracks } = await orderedSongs(await libraryAccess(), pid);
     const cached = new Set(known);
     return { ids: tracks.map(t => t.id), tracks: tracks.filter(t => !cached.has(t.id)) };
   }
   async function playlist({ id }) {
     const pid = idNumber(id, 'playlist ID');
-    const s = await account();
+    const access = await libraryAccess(), { s } = access;
     const entry = (await owned(s)).find(p => String(p.tid) === String(pid));
     if ((await account(true))?.musicid !== s.musicid) throw new Error('QQ Music library changed');
     try {
-      const { first, tracks } = await orderedSongs(s, pid);
+      const { first, tracks } = await orderedSongs(access, pid);
       return { ...asPlaylist({ ...(first.dirinfo || {}), tid: pid }, !!entry && editable(entry)), trackCount: tracks.length, tracks };
     } catch (error) {
       if (entry || error.stale || error.code === 'signIn') throw error;
@@ -1167,15 +1173,14 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
   }
   async function isLiked({ ids }) {
     if (!Array.isArray(ids)) throw new Error('Invalid song IDs');
-    const s = await account(true);
+    const access = await libraryAccess(true), { s } = access;
     if (!s) return Object.fromEntries(ids.map(id => [id, false]));
     ids.forEach(mid);
-    return shared(s, 'heart:' + [...new Set(ids)].sort().join(','), () => status(s, ids), 30000);
+    return shared(access, 'heart:' + [...new Set(ids)].sort().join(','), () => status(s, ids), 30000);
   }
   async function like({ id, on }) {
-    const s = await account(); mid(id);
+    const { s, mine } = await libraryAccess(); mid(id);
     if (typeof on !== 'boolean') throw new Error('Invalid liked state');
-    const mine = reads;
     // 写前和写后确认必须绕开只读缓存。
     if ((await status(s, [id]))[id] === on) { forgetHearts(mine); return; }
     const numeric = await songID(s, id);
@@ -1210,7 +1215,7 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     if (after.title !== name || after.desc !== before.desc || after.picurl !== before.picurl || Number(after.dir_show) !== Number(before.dir_show)) throw new Error('QQ Music did not confirm playlist settings');
   }
   async function deletePlaylist({ id }) {
-    const s = await account(), mine = reads, p = await ordinary(s, id);
+    const { s, mine } = await libraryAccess(), p = await ordinary(s, id);
     try {
       const result = await write(s, 'music.musicasset.PlaylistBaseWrite', 'DelPlaylist', { dirId: p.dir });
       confirm(result, p);
@@ -1220,7 +1225,7 @@ export function createLibrary({ qqAuthRpc, qqReadSession, qqAuthCgi, cgi, trackO
     }
   }
   async function editSongs({ id, trackIds }, add) {
-    const s = await account(), mine = reads;
+    const { s, mine } = await libraryAccess();
     if (!Array.isArray(trackIds) || !trackIds.length || trackIds.length > 100) throw new Error('Select 1-100 songs');
     trackIds.forEach(mid);
     const p = await ordinary(s, id);
