@@ -18,13 +18,11 @@
 
 要使用这一页，需要先配置 QQ 音乐官方的 API Key。Key 从 [QQ 音乐 Skills 页面](https://y.qq.com/n/ryqq_v2/qqmusic_skills)获取，格式为 `qmk-…`；它与 QQ 扫码登录得到的 `musickey` 是两套凭据，不能互相替代，插件也不会把登录态当作 Key。
 
-Key 保存在系统凭据库（`host.credentials`），不写进插件设置、`settings.json` 或普通存储。当前宿主还没有插件侧的秘密输入框，可以运行仓库里的 `tools/set-listening-key.ps1` 写入（Windows；无交互验收可先设 `MYGO_QQMUSIC_API_KEY`，脚本不会回显 Key）：
+在 Oh MyGO Music 的「听歌统计 → QQ 音乐」或「听歌足迹」中粘贴个人 Key，点击「验证并保存」。两个入口共用配置和报告，无需先登录播放器。请求直连腾讯，涵盖全部设备，报告归属以 Key 对应的账号为准。验证成功即显示本次报告，空报告也可保存。若提示未保存，可留在原页重试保存。
 
-```powershell
-pwsh -NoProfile -File tools/set-listening-key.ps1
-```
+Key 与本机登录环境的确认记录仅保存在系统凭据库。旧脚本写入的 Key、换号或退出后的 Key 都需要重新粘贴确认。更换失败保留原配置。确认移除只清理本机凭据和报告缓存，不退出账号，也不撤销腾讯端 Key。若看到更新提示，请更新对应的播放器或插件。
 
-写入后重新打开「听歌足迹」即可。系统凭据库不可用、Key 缺失或格式不是 `qmk-…` 时，页面只显示对应提示，不会发起报告请求。退出 QQ 登录不影响这个 Key；需要重置时到上述官方页面删除或重置 Key，再运行脚本写入新值。
+宿主调用 `qqReportV1({ period, key?, signal })`，周期为 `today`、`week` 或 `month`。请求采用 Skills 0.0.5，覆盖全部设备并拒绝重定向。省略 Key 时只读取已确认的本机凭据。成功返回 `{ owner, statistics, footprint }`，失败只返回 `{ code }`。宿主核对页面与登录环境后，将候选 Key 和 owner 一并写入原 `qqmusicApiKey` 凭据项。普通存储只为报告保留一段随机标记，换号或退出时令其失效，即使系统凭据库暂时不可用也不复用旧确认。
 
 ## 最高音质
 

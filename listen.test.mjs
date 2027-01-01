@@ -10,11 +10,14 @@ let settings = {};
 let respond;
 const storage = new Map();
 const credentials = new Map();
+const generation = 'a'.repeat(64);
+const generationKey = 'qqmusic.reportGeneration';
 const response = (data, status = 200) => new Response(JSON.stringify(data),
   { status, headers: { 'content-type': 'application/json' } });
 const requested = () => calls.map(call => `${call.url} ${JSON.stringify(call.init ?? {})}`).join('\n');
 
 globalThis.host = {
+  crypto: { randomHex: () => 'b'.repeat(64) },
   platform: 'linux', arch: 'amd64', dir: '.', dataDir: '.',
   setting: key => settings[key] ?? '', t: text => text, language: () => 'en',
   storage: { get: key => storage.get(key), set: (key, value) => storage.set(key, value),
@@ -49,43 +52,64 @@ const song = (mid, name, sum, singerMid = `singer${mid}`) => ({
   songMid: mid, songName: name, singerMid, singerName: `Singer ${name}`, sum,
 });
 
-test('without a credential the footprint asks for one and never reuses the QQ session', async () => {
-  storage.set('qqmusic.auth.v1', { musicid: '12345', musickey: fixtureMusicKey, loginType: 2 });
-  // 旧的明文设置值也不能当作 Key：只认系统凭据库。
+const credential = 'qqmusicApiKey';
+function connect(id = 'guest') {
+  storage.set(generationKey, generation);
+  credentials.set(credential, JSON.stringify({ key: fixtureKey, owner: id + ':' + generation }));
+}
+const report = (period = 'today', key) => plugin.qqReportV1({ period, ...(key === undefined ? {} : { key }) });
+const footprint = async period => (await report(period)).footprint;
+
+test('legacy hosts and unconfirmed keys cannot request a report', async () => {
+  connect();
+  await plugin.browse({ page: 'listen' });
+  await assert.rejects(() => plugin.statistics({ period: 'today' }));
+  credentials.clear();
   settings.qqmusicApiKey = fixtureKey;
-  const page = await plugin.browse({ page: 'listen' });
-  assert.equal(calls.length, 0, 'missing key must not call the report API');
-  assert.equal(page.title, 'Listening Footprint');
-  assert.equal(page.sections[0].filters.length, 3);
-  assert.match(page.sections.at(-1).empty, /credential store/);
-  assert.ok(!requested().includes(fixtureMusicKey));
-});
-
-test('a wrongly formatted key is rejected locally, not sent as a credential', async () => {
-  credentials.set('qqmusicApiKey', fixtureMusicKey);
-  const page = await plugin.browse({ page: 'listen' });
+  storage.set('qqmusic.auth.v1', { musicid: '12345', musickey: fixtureMusicKey, loginType: 2 });
+  assert.deepEqual(await report(), { code: 'missing' });
+  credentials.set(credential, fixtureKey);
+  assert.deepEqual(await report(), { code: 'unconfirmed' });
+  assert.equal(credentials.get(credential), fixtureKey);
+  assert.deepEqual(await report('today', fixtureMusicKey), { code: 'format' });
   assert.equal(calls.length, 0);
-  assert.match(page.sections.at(-1).empty, /qmk-/);
-  assert.ok(!requested().includes(fixtureMusicKey));
 });
 
-test('an unsupported or unavailable credential store is reported, never bypassed', async () => {
+test('a store outage blocks automatic reads but still permits explicit verification', async () => {
   const store = host.credentials;
   try {
-    host.credentials = undefined;
-    let page = await plugin.browse({ page: 'listen' });
-    assert.match(page.sections.at(-1).empty, /cannot read the system credential store/);
-    host.credentials = { get() { throw new Error('store down'); } };
-    page = await plugin.browse({ page: 'listen' });
-    assert.match(page.sections.at(-1).empty, /credential store is unavailable/);
+    host.credentials = { get() { throw new Error(fixtureKey); } };
+    assert.deepEqual(await report(), { code: 'store' });
+    assert.equal(calls.length, 0);
+    respond = () => response({ ret: 0, dayData: {} });
+    const result = await report('today', fixtureKey);
+    assert.equal(result.owner, 'guest:' + storage.get(generationKey));
+    assert.equal(result.statistics.period, 'today');
+    assert.equal(calls.length, 1);
+    assert.equal(credentials.size, 0);
   } finally {
     host.credentials = store;
   }
-  assert.equal(calls.length, 0);
+});
+
+test('one candidate request returns both views without writing or exposing the key', async () => {
+  connect();
+  const before = credentials.get(credential);
+  const candidate = 'qmk-new-fixture';
+  respond = () => response({ ret: 0, dayData: { listenTime: 15 } });
+  const result = await report('today', candidate);
+  assert.equal(result.statistics.totalMs, 15000);
+  assert.equal(result.footprint.sections[1].stats[0].value, '15 sec');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer ' + candidate);
+  assert.ok(!JSON.stringify([result, calls[0].url, calls[0].init.body]).includes(candidate));
+  assert.equal(credentials.get(credential), before);
+  assert.deepEqual([...storage], [[generationKey, generation]]);
+  assert.deepEqual(settings, {});
 });
 
 test('the daily report sends the +08:00 midnight and shows total listening time', async () => {
-  credentials.set('qqmusicApiKey', fixtureKey);
+  connect('12345');
   // 同时登录着 QQ 也只是普通会话：报告请求只能带 API Key，不能带 musickey。
   storage.set('qqmusic.auth.v1', { musicid: '12345', musickey: fixtureMusicKey, loginType: 2 });
   respond = () => response({ ret: 0, sub_ret: 0, dayData: {
@@ -93,15 +117,16 @@ test('the daily report sends the +08:00 midnight and shows total listening time'
     singerListen: [{ singerMid: 'singerA', singerName: 'Artist A', sum: 1200 }],
     songListen: [song('songA', 'Song A', 6)],
   } });
-  const page = await at('2026-12-07T00:30:00+08:00', () => plugin.browse({ page: 'listen' }));
+  const page = await at('2026-12-07T00:30:00+08:00', () => footprint('today'));
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://a.y.qq.com/me/report');
   assert.equal(calls[0].init.method, 'POST');
   assert.equal(calls[0].init.headers.Authorization, `Bearer ${fixtureKey}`);
   assert.equal(calls[0].init.headers.Cookie, undefined);
   const body = JSON.parse(calls[0].init.body);
-  assert.deepEqual(body.params, { timeKey: 'd', startTime: 1796572800 });
-  assert.deepEqual(body.comm, { skill_version: '0.0.3' });
+  assert.deepEqual(body.params, { deviceList: [1, 2, 3], timeKey: 'd', startTime: 1796572800 });
+  assert.equal(calls[0].init.redirect, 'error');
+  assert.deepEqual(body.comm, { skill_version: '0.0.5' });
   const [, stats, artists, songs] = page.sections;
   assert.equal(stats.stats[0].label, "Today's listening");
   assert.equal(stats.stats[0].value, '1 hr 2 min');
@@ -116,19 +141,19 @@ test('the daily report sends the +08:00 midnight and shows total listening time'
 });
 
 test('the day starts at +08:00 midnight, not at UTC midnight', async () => {
-  credentials.set('qqmusicApiKey', fixtureKey);
+  connect();
   respond = () => response({ ret: 0, dayData: { listenTime: 1 } });
-  await at('2026-12-06T23:59:00+08:00', () => plugin.browse({ page: 'listen' }));
+  await at('2026-12-06T23:59:00+08:00', () => footprint('today'));
   assert.equal(JSON.parse(calls[0].init.body).params.startTime, 1796486400);
 });
 
 test('the weekly report asks for Monday 00:00 +08:00 and labels the value as a daily average', async () => {
-  credentials.set('qqmusicApiKey', fixtureKey);
+  connect();
   respond = () => response({ ret: 0, weekData: { listenTime: 1800, songListen: [song('songW', 'Song W', 3)] } });
   // 周日 23:30（+08:00）仍属于上周一 00:00 开始的这一周。
-  const page = await at('2026-12-06T23:30:00+08:00', () => plugin.browse({ page: 'listen:w' }));
+  const page = await at('2026-12-06T23:30:00+08:00', () => footprint('week'));
   const body = JSON.parse(calls[0].init.body);
-  assert.deepEqual(body.params, { timeKey: 'w', startTime: 1795968000 });
+  assert.deepEqual(body.params, { deviceList: [1, 2, 3], timeKey: 'w', startTime: 1795968000 });
   assert.equal(page.sections[0].filters.find(item => item.active).page, 'listen:w');
   assert.equal(page.sections[1].stats[0].label, 'Weekly daily average');
   // 1800 秒是日均秒数，显示为 30 分钟，不乘 7 变成周总量。
@@ -136,16 +161,16 @@ test('the weekly report asks for Monday 00:00 +08:00 and labels the value as a d
 });
 
 test('the monthly report omits startTime and uses the official top lists and month facts', async () => {
-  credentials.set('qqmusicApiKey', fixtureKey);
+  connect();
   respond = () => response({ ret: 0, monthData: {
     topSong: [song('songM', 'Song M', 9)],
     topSinger: [{ singerMid: 'singerM', singerName: 'Artist M', sum: 3600 }],
     preferHour: { preferHour: 22 },
     consDays: { conDays: 5 },
   } });
-  const page = await at('2026-12-07T00:30:00+08:00', () => plugin.browse({ page: 'listen:m' }));
+  const page = await at('2026-12-07T00:30:00+08:00', () => footprint('month'));
   const body = JSON.parse(calls[0].init.body);
-  assert.deepEqual(body.params, { timeKey: 'm' });
+  assert.deepEqual(body.params, { deviceList: [1, 2, 3], timeKey: 'm' });
   assert.equal('startTime' in body.params, false);
   const stats = page.sections[1].stats;
   // 月报没有可靠总时长，不能出现“本月收听”这类编造的数字。
@@ -157,107 +182,160 @@ test('the monthly report omits startTime and uses the official top lists and mon
 });
 
 test('an empty month report still shows a no-data message instead of a broken page', async () => {
-  credentials.set('qqmusicApiKey', fixtureKey);
+  connect();
   respond = () => response({ ret: 0, sub_ret: 0, monthData: {} });
-  const page = await plugin.browse({ page: 'listen:m' });
+  const page = await footprint('month');
   assert.equal(page.sections.length, 2);
   assert.match(page.sections[1].empty, /No listening data/);
 });
 
 test('a missing time dimension is reported as no data, not as a service failure', async () => {
-  credentials.set('qqmusicApiKey', fixtureKey);
+  connect();
   respond = () => response({ ret: 0, sub_ret: 0, dayData: null });
-  const page = await plugin.browse({ page: 'listen:d' });
+  const page = await footprint('today');
   assert.match(page.sections.at(-1).empty, /No listening data/);
 });
 
 test('missing report fields are not turned into invented zeros', async () => {
-  credentials.set('qqmusicApiKey', fixtureKey);
+  connect();
   respond = () => response({ ret: 0, dayData: { songListen: [] } });
-  let page = await plugin.browse({ page: 'listen' });
+  let page = await footprint('today');
   assert.equal(page.sections.length, 2, 'a missing listenTime must not render 0 min');
   assert.match(page.sections[1].empty, /No listening data/);
   // 月报字段为 null 时不能靠 Number(null) 造出“0 点”或“0 天”。
   respond = () => response({ ret: 0, monthData: { preferHour: null, consDays: {}, topSong: [], topSinger: [] } });
-  page = await plugin.browse({ page: 'listen:m' });
+  page = await footprint('month');
   assert.equal(page.sections.length, 2);
   assert.match(page.sections[1].empty, /No listening data/);
 });
 
-test('a rejected key is actionable and the log never contains the key', async () => {
-  credentials.set('qqmusicApiKey', fixtureKey);
-  respond = () => response({ message: 'unauthorized' }, 401);
+test('failures are classified without echoing errors or replacing an old key', async () => {
+  connect();
+  const old = credentials.get(credential);
+  const marker = 'qmk-fake-secret-never-log';
+  const cases = [
+    ['rejected', () => response({ marker }, 401)],
+    ['rejected', () => response({}, 403)],
+    ['limited', () => response({}, 429)],
+    ['network', () => response({}, 503)],
+    ['network', () => { throw new Error('https://invalid.example/?key=' + marker); }],
+    ['business', () => response({ ret: 10001 })],
+    ['malformed', () => new Response(marker)],
+    ['malformed', () => response({})],
+    ['malformed', () => response({ ret: 0 })],
+    ['malformed', () => response({ ret: 0, dayData: [] })],
+    ['malformed', () => response({ ret: 0, dayData: { error: 'invalid' } })],
+    ['malformed', () => response({ ret: 0, dayData: { listenTime: false } })],
+    ['malformed', () => response({ ret: 0, dayData: { songListen: {} } })],
+    ['malformed', () => response({ ret: 0, dayData: { songListen: [{}] } })],
+    ['malformed', () => response({ ret: 0, dayData: { activeHour: 24 } })],
+    ['malformed', () => response({ ret: 0, dayData: { songListen: [song('a', marker, 1)] } })],
+  ];
+  const warn = console.warn;
   const warnings = [];
-  const realWarn = console.warn;
-  console.warn = message => warnings.push(String(message));
+  console.warn = (...args) => warnings.push(args);
   try {
-    const page = await plugin.browse({ page: 'listen' });
-    assert.match(page.sections.at(-1).empty, /rejected the API Key/);
+    for (const [code, reply] of cases) {
+      respond = reply;
+      assert.deepEqual(await report('today', marker), { code });
+      assert.equal(credentials.get(credential), old);
+    }
   } finally {
-    console.warn = realWarn;
+    console.warn = warn;
   }
-  assert.ok(warnings.length);
-  assert.ok(!warnings.join('\n').includes(fixtureKey));
+  assert.equal(calls.length, cases.length);
+  assert.ok(!JSON.stringify(warnings).includes(marker));
 });
 
-test('a service error and a business-level failure both keep the page usable', async () => {
-  credentials.set('qqmusicApiKey', fixtureKey);
-  respond = () => response({ message: 'down' }, 503);
-  let page = await plugin.browse({ page: 'listen' });
-  assert.match(page.sections.at(-1).empty, /unavailable/);
-  respond = () => response({ ret: 10001, sub_ret: 0 });
-  page = await plugin.browse({ page: 'listen' });
-  assert.match(page.sections.at(-1).empty, /unavailable/);
-  assert.equal(page.sections[0].filters.length, 3, 'the range switch stays usable after a failure');
+test('account changes during verification and sign-out invalidate the old confirmation', async () => {
+  const session = { musicid: '12345', musickey: fixtureMusicKey, loginType: 2 };
+  storage.set('qqmusic.auth.v1', session);
+  connect(session.musicid);
+  respond = () => {
+    storage.set('qqmusic.auth.v1', { ...session, musicid: '67890' });
+    return response({ ret: 0, dayData: {} });
+  };
+  assert.deepEqual(await report('today', fixtureKey), { code: 'changed' });
+  assert.deepEqual(await report(), { code: 'unconfirmed' });
+  plugin.signOut();
+  storage.set('qqmusic.auth.v1', session);
+  assert.deepEqual(await report(), { code: 'unconfirmed' });
+  assert.equal(calls.length, 1);
 });
 
-test('failure logs keep fixed categories and never echo raw errors, URLs, bodies or account data', async () => {
-  // 合成标记，仅用于确认它们不会出现在日志或页面里，不是任何真实凭据。
-  const secretMark = "SYNTH-SECRET-" + "7a3d";
-  const accountMark = "SYNTH-ACCOUNT-7a3d";
-  credentials.set('qqmusicApiKey', fixtureKey);
-  storage.set('qqmusic.auth.v1', { musicid: accountMark, musickey: accountMark, loginType: 2 });
-  const warnings = [];
-  const realWarn = console.warn;
-  console.warn = message => warnings.push(String(message));
-  const leaks = text => [secretMark, accountMark].filter(mark => String(text).includes(mark));
-  let page;
-  try {
-    // fetch 直接拒绝：原始 message 同时夹带 URL、查询参数和账号标记。
-    respond = () => { throw new Error(`request failed for https://a.y.qq.com/me/report?key=${secretMark}&uin=${accountMark}`); };
-    page = await plugin.browse({ page: 'listen' });
-    assert.deepEqual(leaks(JSON.stringify(page)), []);
-    assert.match(page.sections.at(-1).empty, /unavailable/);
-    // 响应体不是合法 JSON：解析异常的 message 也可能回显正文片段。
-    respond = () => new Response(`{"ret":0,"echo":"${secretMark}","uin":"${accountMark}"`,
-      { status: 200, headers: { 'content-type': 'application/json' } });
-    page = await plugin.browse({ page: 'listen' });
-    assert.deepEqual(leaks(JSON.stringify(page)), []);
-    assert.match(page.sections.at(-1).empty, /unavailable/);
-    // 错误响应的正文同样不能被读出来写进日志或页面。
-    respond = () => new Response(`${secretMark} ${accountMark}`, { status: 500 });
-    page = await plugin.browse({ page: 'listen' });
-    assert.deepEqual(leaks(JSON.stringify(page)), []);
-    assert.match(page.sections.at(-1).empty, /unavailable/);
-  } finally {
-    console.warn = realWarn;
+test('a completed login invalidates in-flight guest and same-account verification', async () => {
+  const session = { musicid: '12345', musickey: fixtureMusicKey, loginType: 2 };
+  for (const id of ['guest', session.musicid]) {
+    connect(id);
+    if (id !== 'guest') storage.set('qqmusic.auth.v1', session);
+    let finish;
+    respond = () => new Promise(resolve => { finish = resolve; });
+    const pending = report('today', fixtureKey);
+    respond = () => response({ code: 0, req_0: { code: 0, data: { info: { nick: 'Fixture' } } } });
+    await plugin.qqFinishSignIn(session);
+    finish(response({ ret: 0, dayData: {} }));
+    assert.deepEqual(await pending, { code: 'changed' });
+    assert.deepEqual(await report(), { code: 'unconfirmed' });
+    assert.equal(storage.has(generationKey), false);
   }
-  const log = warnings.join('\n');
-  assert.deepEqual(leaks(log), []);
-  // 日志只留固定类别；HTTP 类别另带自己校验过的数字状态码。
-  assert.match(log, /failed: network/);
-  assert.match(log, /failed: malformed/);
-  assert.match(log, /failed: http \(HTTP 500\)/);
+  assert.equal(calls.length, 4);
+});
+
+test('only a matching local session can reuse the saved credential after restart', async () => {
+  connect('12345');
+  const restarted = await import(new URL('./index.js?report-restart', import.meta.url));
+  assert.deepEqual(await restarted.qqReportV1({ period: 'today' }), { code: 'unconfirmed' });
+  storage.set('qqmusic.auth.v1', { musicid: '12345', musickey: fixtureMusicKey, loginType: 2 });
+  respond = () => response({ ret: 0, dayData: null });
+  const result = await restarted.qqReportV1({ period: 'today' });
+  assert.equal(result.statistics.period, 'today');
+  assert.equal(calls.length, 1);
+  restarted.signOut();
+  assert.deepEqual(await report(), { code: 'unconfirmed' });
+  assert.equal(calls.length, 1);
+});
+
+test('sign-out invalidates both guest and same-account bindings during a credential outage', async () => {
+  const session = { musicid: '12345', musickey: fixtureMusicKey, loginType: 2 };
+  for (const id of ['guest', session.musicid]) {
+    connect(id);
+    if (id !== 'guest') storage.set('qqmusic.auth.v1', session);
+    const old = credentials.get(credential);
+    const store = host.credentials;
+    try {
+      host.credentials = { get() { throw new Error('offline'); }, set() { throw new Error('offline'); } };
+      plugin.signOut();
+    } finally { host.credentials = store; }
+    if (id !== 'guest') storage.set('qqmusic.auth.v1', session);
+    const restarted = await import(new URL('./index.js?outage=' + id, import.meta.url));
+    assert.deepEqual(await restarted.qqReportV1({ period: 'today' }), { code: 'unconfirmed' });
+    assert.equal(credentials.get(credential), old);
+    assert.equal(storage.has(generationKey), false);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test('cancelling a report also cancels the single fetch', async () => {
+  const controller = new AbortController();
+  respond = (_, init) => new Promise((_, reject) => {
+    init.signal.addEventListener('abort', () => reject(new Error(fixtureKey)), { once: true });
+  });
+  const pending = plugin.qqReportV1({ period: 'week', key: fixtureKey, signal: controller.signal });
+  assert.equal(calls[0].init.signal, controller.signal);
+  controller.abort();
+  assert.deepEqual(await pending, { code: 'network' });
+  assert.equal(calls.length, 1);
+  assert.equal(credentials.size, 0);
 });
 
 test('statistics exports numeric totals without inventing a weekly total', async () => {
-  credentials.set('qqmusicApiKey', fixtureKey);
+  connect();
   respond = () => response({ ret: 0, sub_ret: 0, dayData: {
     listenTime: 3725, activeHour: 21,
     singerListen: [{ singerMid: 'singerA', singerName: 'Artist A', sum: 1200 }],
     songListen: [song('songA', 'Song A', 6)],
   } });
-  const today = await at('2026-12-07T00:30:00+08:00', () => plugin.statistics({ period: 'today' }));
+  const today = await at('2026-12-07T00:30:00+08:00', () => report('today').then(result => result.statistics));
   assert.equal(today.schema, 1);
   assert.deepEqual(today.periods, ['today', 'week', 'month']);
   assert.equal(today.totalMs, 3725 * 1000);
@@ -270,29 +348,25 @@ test('statistics exports numeric totals without inventing a weekly total', async
   assert.match(today.topArtists[0].cover, /T001R300x300M000singerA/);
 
   respond = () => response({ ret: 0, weekData: { listenTime: 1800 } });
-  const week = await plugin.statistics({ period: 'week' });
+  const week = await report('week').then(result => result.statistics);
   // 周报的 listenTime 是日均秒，只能放进 dailyAverageMs。
   assert.equal(week.dailyAverageMs, 1800 * 1000);
   assert.equal(week.totalMs, undefined);
 });
 
 test('statistics keeps month facts and top lists without a made-up total', async () => {
-  credentials.set('qqmusicApiKey', fixtureKey);
+  connect();
   respond = () => response({ ret: 0, monthData: {
     topSong: [song('songM', 'Song M', 9)],
     topSinger: [{ singerMid: 'singerM', singerName: 'Artist M', sum: 3600 }],
     preferHour: { preferHour: 22 },
     consDays: { conDays: 5 },
   } });
-  const stats = await plugin.statistics({ period: 'month' });
+  const stats = await report('month').then(result => result.statistics);
   assert.equal(stats.totalMs, undefined);
   assert.equal(stats.dailyAverageMs, undefined);
   assert.equal(stats.peakHour, 22);
   assert.equal(stats.longestStreakDays, 5);
   assert.equal(stats.topSongs[0].plays, 9);
   assert.equal(stats.topArtists[0].ms, 3600 * 1000);
-});
-
-test('statistics reports a missing key instead of an empty success', async () => {
-  await assert.rejects(() => plugin.statistics({ period: 'today' }), /credential store/);
 });
