@@ -14583,7 +14583,7 @@ async function reportRequest(spec, key, signal) {
   if (codes.some((code) => code !== 0)) return { code: "business" };
   const data = body[spec.data];
   if (data === null) return { data: {} };
-  if (!data || typeof data !== "object" || Array.isArray(data) || /qmk-[A-Za-z0-9_-]+/.test(JSON.stringify(data))) return { code: "malformed" };
+  if (!data || typeof data !== "object" || Array.isArray(data) || JSON.stringify(data).includes(key)) return { code: "malformed" };
   const fields = spec.key === "m" ? ["topSong", "topSinger", "preferHour", "consDays"] : ["songListen", "singerListen", "listenTime", "activeHour"];
   if (Object.keys(data).length && !fields.some((field) => field in data)) return { code: "malformed" };
   for (const [rows, name] of [[spec.songsOf(data), "songName"], [spec.artistsOf(data), "singerName"]]) {

@@ -113,7 +113,8 @@ async function reportRequest(spec, key, signal) {
   // 明确的 null 和空对象是合法空报告，不能把任意成功 JSON 当成验证通过。
   const data = body[spec.data];
   if (data === null) return { data: {} };
-  if (!data || typeof data !== "object" || Array.isArray(data) || /qmk-[A-Za-z0-9_-]+/.test(JSON.stringify(data))) return { code: "malformed" };
+  // 歌名也可能以 qmk- 开头，只拦截本次请求的完整密钥回显。
+  if (!data || typeof data !== "object" || Array.isArray(data) || JSON.stringify(data).includes(key)) return { code: "malformed" };
   const fields = spec.key === "m" ? ["topSong", "topSinger", "preferHour", "consDays"]
     : ["songListen", "singerListen", "listenTime", "activeHour"];
   if (Object.keys(data).length && !fields.some(field => field in data)) return { code: "malformed" };

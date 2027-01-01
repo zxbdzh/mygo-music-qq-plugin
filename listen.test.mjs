@@ -108,6 +108,29 @@ test('one candidate request returns both views without writing or exposing the k
   assert.deepEqual(settings, {});
 });
 
+// 旧版把带 qmk- 前缀的普通歌名也当成了本次请求的密钥回显。
+for (const candidate of ['qmk-new-fixture', undefined]) {
+  test(`${candidate ? 'candidate' : 'saved'} key: both views keep key-like names and reject actual echoes`, async () => {
+    connect();
+    const before = credentials.get(credential);
+    const key = candidate ?? fixtureKey;
+    const read = async name => {
+      respond = () => response({ ret: 0, dayData: { songListen: [song('songA', name, 1)] } });
+      const result = await report('today', candidate);
+      assert.ok(calls.at(-1).init.headers.Authorization === 'Bearer ' + key);
+      assert.ok(!JSON.stringify(result).includes(key));
+      return result;
+    };
+    const result = await read('qmk-demo');
+    assert.equal(result.code, undefined);
+    assert.equal(result.statistics.topSongs[0].name, 'qmk-demo');
+    assert.equal(result.footprint.sections.find(section => section.tracks).tracks[0].name, 'qmk-demo');
+    assert.deepEqual(await read(key), { code: 'malformed' });
+    assert.deepEqual(await read('prefix-' + key + '-suffix'), { code: 'malformed' });
+    assert.equal(credentials.get(credential), before);
+  });
+}
+
 test('the daily report sends the +08:00 midnight and shows total listening time', async () => {
   connect('12345');
   // 同时登录着 QQ 也只是普通会话：报告请求只能带 API Key，不能带 musickey。
