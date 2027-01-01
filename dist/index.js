@@ -36,9 +36,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
 
-// ../../../../../github/mygo-music-qq-plugin/node_modules/jsqr/dist/jsQR.js
+// node_modules/jsqr/dist/jsQR.js
 var require_jsQR = __commonJS({
-  "../../../../../github/mygo-music-qq-plugin/node_modules/jsqr/dist/jsQR.js"(exports, module) {
+  "node_modules/jsqr/dist/jsQR.js"(exports, module) {
     (function webpackUniversalModuleDefinition(root, factory) {
       if (typeof exports === "object" && typeof module === "object")
         module.exports = factory();
@@ -10055,9 +10055,9 @@ var require_jsQR = __commonJS({
   }
 });
 
-// ../../../../../github/mygo-music-qq-plugin/node_modules/jpeg-js/lib/decoder.js
+// node_modules/jpeg-js/lib/decoder.js
 var require_decoder = __commonJS({
-  "../../../../../github/mygo-music-qq-plugin/node_modules/jpeg-js/lib/decoder.js"(exports, module) {
+  "node_modules/jpeg-js/lib/decoder.js"(exports, module) {
     var JpegImage = (function jpegImage() {
       "use strict";
       var dctZigZag = new Int32Array([
@@ -11504,7 +11504,7 @@ async function refreshWechatSession(previous, fetch2) {
 var import_jsqr = __toESM(require_jsQR(), 1);
 var import_decoder = __toESM(require_decoder(), 1);
 
-// ../../../../../github/mygo-music-qq-plugin/node_modules/pako/dist/pako.mjs
+// node_modules/pako/dist/pako.mjs
 var Z_FIXED$1 = 4;
 var Z_BINARY = 0;
 var Z_TEXT = 1;
@@ -14496,7 +14496,8 @@ async function externalStream(id, quality) {
 // listen.js
 var REPORT_URL = "https://a.y.qq.com/me/report";
 var CREDENTIAL_KEY = "qqmusicApiKey";
-var SKILL_VERSION = "0.0.3";
+var SKILL_VERSION = "0.0.5";
+var GENERATION = "qqmusic.reportGeneration";
 var CHINA_OFFSET_MS = 8 * 60 * 60 * 1e3;
 var KEY_FORMAT = /^qmk-[A-Za-z0-9_-]+$/;
 var MID_FORMAT = /^[A-Za-z0-9]{1,64}$/;
@@ -14506,29 +14507,39 @@ var footprints = [
   { key: "w", name: "This Week", data: "weekData", songs: "This Week's Top Songs", artists: "This Week's Top Artists", songsOf: (data) => data.songListen, artistsOf: (data) => data.singerListen },
   { key: "m", name: "This Month", data: "monthData", songs: "This Month's Top Songs", artists: "This Month's Top Artists", songsOf: (data) => data.topSong, artistsOf: (data) => data.topSinger }
 ];
-function apiKeyState() {
-  if (!host.credentials || typeof host.credentials.get !== "function") return { state: "unsupported", key: "" };
+var upgrade = () => host.t("Update Oh MyGO Music to connect your QQ Music report");
+async function statistics() {
+  throw new Error(upgrade());
+}
+async function listeningFootprint() {
+  return { title: host.t("Listening Footprint"), sections: [{ empty: upgrade() }] };
+}
+function savedReportKey(owner) {
   let value;
   try {
     value = host.credentials.get(CREDENTIAL_KEY);
   } catch {
-    return { state: "unavailable", key: "" };
+    return { code: "store" };
   }
-  const key = typeof value === "string" ? value.trim() : "";
-  if (!key) return { state: "missing", key: "" };
-  return KEY_FORMAT.test(key) ? { state: "ok", key } : { state: "invalid", key: "" };
+  if (!value) return { code: "missing" };
+  try {
+    const saved = JSON.parse(value);
+    if (owner && saved?.owner === owner && typeof saved.key === "string" && KEY_FORMAT.test(saved.key)) return { key: saved.key };
+  } catch {
+  }
+  return { code: "unconfirmed" };
 }
-function keyProblem(state) {
-  switch (state) {
-    case "invalid":
-      return host.t("The QQ Music API Key in the system credential store is not valid; it should start with qmk-");
-    case "unsupported":
-      return host.t("This app version cannot read the system credential store");
-    case "unavailable":
-      return host.t("The system credential store is unavailable");
-    default:
-      return host.t("Add the QQ Music API Key to the system credential store to see your listening footprint (see the README)");
+function invalidateListeningBinding() {
+  if (host.storage.get(GENERATION) !== void 0) host.storage.remove(GENERATION);
+}
+function binding(currentOwner, create) {
+  let generation = host.storage.get(GENERATION);
+  if (typeof generation !== "string" || !/^[0-9a-f]{64}$/.test(generation)) {
+    if (!create) return "";
+    generation = host.crypto.randomHex();
+    host.storage.set(GENERATION, generation);
   }
+  return currentOwner() + ":" + generation;
 }
 function chinaDate(now) {
   const local = new Date(now + CHINA_OFFSET_MS);
@@ -14543,40 +14554,72 @@ function reportStart(timeKey, now) {
   if (timeKey === "d") return chinaMidnightSeconds(today);
   return chinaMidnightSeconds(today, -((today.weekday + 6) % 7));
 }
-function reportFailure(code, status2) {
-  const error = new Error(code);
-  error.reportCode = code;
-  if (Number.isInteger(status2) && status2 >= 100 && status2 <= 599) error.reportStatus = status2;
-  return error;
-}
-async function reportRequest(timeKey, key, now = Date.now()) {
-  const params = { timeKey };
-  const startTime = reportStart(timeKey, now);
+async function reportRequest(spec, key, signal) {
+  const params = { timeKey: spec.key, deviceList: [1, 2, 3] };
+  const startTime = reportStart(spec.key, Date.now());
   if (startTime !== void 0) params.startTime = startTime;
   const response = await fetch(REPORT_URL, {
     method: "POST",
+    signal,
+    redirect: "error",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ params, comm: { skill_version: SKILL_VERSION } })
   });
   if (!response.ok) {
-    const code = response.status === 401 || response.status === 403 ? "setup" : "http";
-    throw reportFailure(code, response.status);
+    if (response.status === 401 || response.status === 403) return { code: "rejected" };
+    return { code: response.status === 429 ? "limited" : "network" };
   }
   let body;
   try {
     body = await response.json();
   } catch {
-    throw reportFailure("malformed");
+    return { code: "malformed" };
   }
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw reportFailure("malformed");
-  const ret = Number(body.ret ?? 0), sub = Number(body.sub_ret ?? 0);
-  if (ret !== 0 || sub !== 0) throw reportFailure("business");
-  return body;
+  const status2 = (n) => Number.isInteger(n) || typeof n === "string" && /^-?\d+$/.test(n);
+  if (!status2(body?.ret) || body.sub_ret !== void 0 && !status2(body.sub_ret)) return { code: "malformed" };
+  const codes = [Number(body.ret), Number(body.sub_ret ?? 0)];
+  if (codes.includes(429)) return { code: "limited" };
+  if (codes.includes(401) || codes.includes(403)) return { code: "rejected" };
+  if (codes.some((code) => code !== 0)) return { code: "business" };
+  const data = body[spec.data];
+  if (data === null) return { data: {} };
+  if (!data || typeof data !== "object" || Array.isArray(data) || JSON.stringify(data).includes(key)) return { code: "malformed" };
+  const fields = spec.key === "m" ? ["topSong", "topSinger", "preferHour", "consDays"] : ["songListen", "singerListen", "listenTime", "activeHour"];
+  if (Object.keys(data).length && !fields.some((field) => field in data)) return { code: "malformed" };
+  for (const [rows, name] of [[spec.songsOf(data), "songName"], [spec.artistsOf(data), "singerName"]]) {
+    if (rows == null) continue;
+    if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== "object" || Array.isArray(row) || typeof row[name] !== "string" || !row[name].trim() || row.sum != null && !validNumber(row.sum))) return { code: "malformed" };
+  }
+  for (const detail of [data.preferHour, data.consDays]) {
+    if (detail != null && (typeof detail !== "object" || Array.isArray(detail))) return { code: "malformed" };
+  }
+  for (const value of [data.listenTime, data.activeHour, data.preferHour?.preferHour, data.consDays?.conDays]) {
+    if (value != null && !validNumber(value)) return { code: "malformed" };
+  }
+  const hour = data.activeHour ?? data.preferHour?.preferHour;
+  if (hour != null && (!Number.isInteger(Number(hour)) || Number(hour) > 23)) return { code: "malformed" };
+  return { data };
 }
-function reportLogLine(error) {
-  const code = error?.reportCode ?? "network";
-  const status2 = error?.reportStatus;
-  return `QQ Music listening footprint failed: ${code}${status2 ? ` (HTTP ${status2})` : ""}`;
+var periods = ["today", "week", "month"];
+async function listeningReport({ period, key, signal } = {}, currentOwner) {
+  const spec = footprints[periods.indexOf(period)];
+  if (!spec) return { code: "malformed" };
+  try {
+    if (key !== void 0 && (typeof key !== "string" || key.length > 2400 || !KEY_FORMAT.test(key))) return { code: "format" };
+    const owner = binding(currentOwner, key !== void 0);
+    if (key === void 0) {
+      const saved = savedReportKey(owner);
+      if (saved.code) return saved;
+      key = saved.key;
+    }
+    if (typeof key !== "string" || key.length > 2400 || !KEY_FORMAT.test(key)) return { code: "format" };
+    const { data, code } = await reportRequest(spec, key, signal);
+    if (binding(currentOwner, false) !== owner) return { code: "changed" };
+    if (code) return { code };
+    return { owner, statistics: reportStatistics(period, spec, data), footprint: reportFootprint(spec, data) };
+  } catch {
+    return { code: "network" };
+  }
 }
 function durationText(seconds) {
   const zh = typeof host.language === "function" && host.language() === "zh-CN";
@@ -14628,26 +14671,14 @@ function reportArtists(rows) {
     };
   }).filter(Boolean);
 }
-function reportNumber(value) {
-  return value == null || value === "" ? NaN : Number(value);
+function validNumber(value) {
+  return (typeof value === "number" || typeof value === "string" && value.trim() !== "") && Number.isFinite(Number(value)) && Number(value) >= 0;
 }
-async function statistics({ period } = {}) {
-  const selected = ["today", "week", "month"].includes(period) ? period : "today";
-  const stats = { schema: 1, periods: ["today", "week", "month"], period: selected };
-  const apiKey = apiKeyState();
-  if (apiKey.state !== "ok") throw new Error(keyProblem(apiKey.state));
-  const key = { today: "d", week: "w", month: "m" }[selected];
-  const spec = footprints.find((item) => item.key === key);
-  let report;
-  try {
-    report = await reportRequest(key, apiKey.key);
-  } catch (error) {
-    console.warn(reportLogLine(error));
-    throw new Error(error?.reportCode === "setup" ? host.t("QQ Music rejected the API Key; update it in the system credential store") : host.t("Listening footprint is unavailable right now"));
-  }
-  const data = report[spec.data];
-  if (data == null) return stats;
-  if (typeof data !== "object" || Array.isArray(data)) return stats;
+function reportNumber(value) {
+  return validNumber(value) ? Number(value) : NaN;
+}
+function reportStatistics(selected, spec, data) {
+  const stats = { schema: 1, periods, period: selected };
   const seconds = reportNumber(data.listenTime);
   if (Number.isFinite(seconds) && seconds >= 0) {
     if (selected === "today") stats.totalMs = Math.round(seconds * 1e3);
@@ -14706,36 +14737,10 @@ function footprintStats(footprint, data) {
   if (Number.isInteger(streak) && streak > 0) stats.push({ label: host.t("Listening streak"), value: daysText(streak) });
   return stats;
 }
-async function listeningFootprint(page, now = Date.now()) {
+function reportFootprint(footprint, data) {
   const title = host.t("Listening Footprint");
-  const spec = page.startsWith("listen:") ? page.slice(7) : "";
-  const footprint = footprints.find((item) => item.key === spec) || footprints[0];
   const filters = footprints.map((item) => ({ title: host.t(item.name), page: `listen:${item.key}`, active: item.key === footprint.key }));
   const sections = [{ filters }];
-  const apiKey = apiKeyState();
-  if (apiKey.state !== "ok") {
-    sections.push({ empty: keyProblem(apiKey.state) });
-    return { title, sections };
-  }
-  let report;
-  try {
-    report = await reportRequest(footprint.key, apiKey.key, now);
-  } catch (error) {
-    console.warn(reportLogLine(error));
-    sections.push({
-      empty: error?.reportCode === "setup" ? host.t("QQ Music rejected the API Key; update it in the system credential store") : host.t("Listening footprint is unavailable right now")
-    });
-    return { title, sections };
-  }
-  const data = report[footprint.data];
-  if (data == null) {
-    sections.push({ empty: host.t("No listening data for this period") });
-    return { title, sections };
-  }
-  if (typeof data !== "object" || Array.isArray(data)) {
-    sections.push({ empty: host.t("Listening footprint is unavailable right now") });
-    return { title, sections };
-  }
   const stats = footprintStats(footprint, data);
   if (stats.length) sections.push({ stats });
   const artists = reportArtists(footprint.artistsOf(data));
@@ -14747,6 +14752,9 @@ async function listeningFootprint(page, now = Date.now()) {
 }
 
 // index.js
+function qqReportV1(input) {
+  return listeningReport(input, () => qqReadSession()?.musicid || "guest");
+}
 var API = "https://u.y.qq.com/cgi-bin/musicu.fcg";
 var headers = { "Content-Type": "application/json", "Referer": "https://y.qq.com/", "User-Agent": "Mozilla/5.0" };
 var pageSize = 20;
@@ -15053,6 +15061,7 @@ async function qqFinishSignIn(value) {
   const session3 = qqSession(value);
   if (!session3) throw qqAuthError("QQ Music login returned an invalid credential");
   const profile = await qqAccountFor(session3);
+  invalidateListeningBinding();
   host.storage.set(qqAuthStorageKey, session3);
   qqLibrary.clearReads();
   return profile;
@@ -15085,6 +15094,7 @@ async function account() {
           if (refreshError.qqGlobalCode !== 0 || ![1e3, 104400, 104401].includes(refreshError.qqCode)) throw refreshError;
         }
       }
+      invalidateListeningBinding();
       host.storage.remove(qqAuthStorageKey);
       qqLibrary.clearReads();
       return null;
@@ -15093,6 +15103,7 @@ async function account() {
   }
 }
 function signOut() {
+  invalidateListeningBinding();
   host.storage.remove(qqAuthStorageKey);
   qqLibrary.clearReads();
 }
@@ -16783,6 +16794,7 @@ export {
   qqAuthRpc,
   qqFinishSignIn,
   qqReadSession,
+  qqReportV1,
   recent,
   recommendedPlaylists,
   removeFromPlaylist,

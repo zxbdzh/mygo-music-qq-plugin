@@ -3,10 +3,15 @@ import { wechatSignIn, wechatDeviceComm, refreshWechatSession } from './auth-wec
 import { decodeQR } from './qr.js';
 import { wechatRandom, wechatCookieFetch } from './wechat-host.js';
 import { externalStream } from './external-source.js';
-import { listeningFootprint, statistics } from './listen.js';
+import { listeningFootprint, statistics, listeningReport, invalidateListeningBinding } from './listen.js';
 
-// 统计导出给宿主新协议用；足迹页保持原样。
+// 保留旧宿主的统计入口，用于提示升级。
 export { statistics };
+
+// 只比较本机登录环境，不为报告查询头像、发起登录或发送播放器账号。
+export function qqReportV1(input) {
+  return listeningReport(input, () => qqReadSession()?.musicid || "guest");
+}
 
 const API = "https://u.y.qq.com/cgi-bin/musicu.fcg";
 const headers = { "Content-Type": "application/json", "Referer": "https://y.qq.com/", "User-Agent": "Mozilla/5.0" };
@@ -335,6 +340,8 @@ export async function qqFinishSignIn(value) {
   const session = qqSession(value);
   if (!session) throw qqAuthError("QQ Music login returned an invalid credential");
   const profile = await qqAccountFor(session);
+  // 主动登录开启新会话，即使同号重登也不能提交上个会话还在验证的 Key。
+  invalidateListeningBinding();
   host.storage.set(qqAuthStorageKey, session);
   qqLibrary.clearReads();
   return profile;
@@ -369,6 +376,7 @@ export async function account() {
           if (refreshError.qqGlobalCode !== 0 || ![1000, 104400, 104401].includes(refreshError.qqCode)) throw refreshError;
         }
       }
+      invalidateListeningBinding();
       host.storage.remove(qqAuthStorageKey);
       qqLibrary.clearReads();
       return null;
@@ -378,6 +386,7 @@ export async function account() {
 }
 
 export function signOut() {
+  invalidateListeningBinding();
   host.storage.remove(qqAuthStorageKey);
   qqLibrary.clearReads();
 }

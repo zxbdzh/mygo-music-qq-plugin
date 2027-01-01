@@ -59,10 +59,5 @@
   "Active hour": "活跃时段",
   "Favorite hour": "最爱时段",
   "Listening streak": "连续收听",
-  "The QQ Music API Key in the system credential store is not valid; it should start with qmk-": "系统凭据库中的 QQ 音乐 API Key 格式不正确，应以 qmk- 开头",
-  "This app version cannot read the system credential store": "当前应用版本不支持读取系统凭据库",
-  "The system credential store is unavailable": "系统凭据库当前不可用",
-  "Add the QQ Music API Key to the system credential store to see your listening footprint (see the README)": "在系统凭据库中配置 QQ 音乐 API Key 后即可查看听歌足迹（见 README 的听歌足迹一节）",
-  "QQ Music rejected the API Key; update it in the system credential store": "QQ 音乐拒绝了该 API Key，请更新系统凭据库中的 Key",
-  "Listening footprint is unavailable right now": "听歌足迹暂不可用，请稍后再试"
+  "Update Oh MyGO Music to connect your QQ Music report": "请更新 Oh MyGO Music 后再连接 QQ 音乐报告"
 }
