@@ -104,15 +104,22 @@ async function reportRequest(spec, key, signal) {
   } catch {
     return { code: "malformed" };
   }
-  const status = n => Number.isInteger(n) || (typeof n === "string" && /^-?\d+$/.test(n));
-  if (!status(body?.ret) || (body.sub_ret !== undefined && !status(body.sub_ret))) return { code: "malformed" };
-  const codes = [Number(body.ret), Number(body.sub_ret ?? 0)];
+  // 官方成功回包不带 ret/sub_ret，只有出现非 0 的数值才算失败；缺省和 null 按 0 处理。
+  const codeOf = value => {
+    if (value === undefined || value === null || value === "") return 0;
+    if (Number.isInteger(value)) return value;
+    if (typeof value === "string" && /^-?\d+$/.test(value)) return Number(value);
+    return NaN;
+  };
+  const codes = [codeOf(body?.ret), codeOf(body.sub_ret)];
+  if (codes.some(code => !Number.isFinite(code))) return { code: "malformed" };
   if (codes.includes(429)) return { code: "limited" };
   if (codes.includes(401) || codes.includes(403)) return { code: "rejected" };
   if (codes.some(code => code !== 0)) return { code: "business" };
   // 明确的 null 和空对象是合法空报告，不能把任意成功 JSON 当成验证通过。
+  // 其余时间维度官方返回 null；缺失时至少要求出现一个维度键，避免把 {} 当成验证通过。
   const data = body[spec.data];
-  if (data === null) return { data: {} };
+  if (data == null) return ["dayData", "weekData", "monthData"].some(field => field in body) ? { data: {} } : { code: "malformed" };
   // 歌名也可能以 qmk- 开头，只拦截本次请求的完整密钥回显。
   if (!data || typeof data !== "object" || Array.isArray(data) || JSON.stringify(data).includes(key)) return { code: "malformed" };
   const fields = spec.key === "m" ? ["topSong", "topSinger", "preferHour", "consDays"]

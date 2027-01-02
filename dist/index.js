@@ -14575,14 +14575,19 @@ async function reportRequest(spec, key, signal) {
   } catch {
     return { code: "malformed" };
   }
-  const status2 = (n) => Number.isInteger(n) || typeof n === "string" && /^-?\d+$/.test(n);
-  if (!status2(body?.ret) || body.sub_ret !== void 0 && !status2(body.sub_ret)) return { code: "malformed" };
-  const codes = [Number(body.ret), Number(body.sub_ret ?? 0)];
+  const codeOf = (value) => {
+    if (value === void 0 || value === null || value === "") return 0;
+    if (Number.isInteger(value)) return value;
+    if (typeof value === "string" && /^-?\d+$/.test(value)) return Number(value);
+    return NaN;
+  };
+  const codes = [codeOf(body?.ret), codeOf(body.sub_ret)];
+  if (codes.some((code) => !Number.isFinite(code))) return { code: "malformed" };
   if (codes.includes(429)) return { code: "limited" };
   if (codes.includes(401) || codes.includes(403)) return { code: "rejected" };
   if (codes.some((code) => code !== 0)) return { code: "business" };
   const data = body[spec.data];
-  if (data === null) return { data: {} };
+  if (data == null) return ["dayData", "weekData", "monthData"].some((field) => field in body) ? { data: {} } : { code: "malformed" };
   if (!data || typeof data !== "object" || Array.isArray(data) || JSON.stringify(data).includes(key)) return { code: "malformed" };
   const fields = spec.key === "m" ? ["topSong", "topSinger", "preferHour", "consDays"] : ["songListen", "singerListen", "listenTime", "activeHour"];
   if (Object.keys(data).length && !fields.some((field) => field in data)) return { code: "malformed" };

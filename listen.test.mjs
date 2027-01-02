@@ -108,6 +108,27 @@ test('one candidate request returns both views without writing or exposing the k
   assert.deepEqual(settings, {});
 });
 
+// 官方示例的成功回包不带 ret/sub_ret，插件曾因必填判断把每份真实报告都判成异常。
+test('official success envelope without ret or sub_ret is accepted', async () => {
+  connect();
+  respond = () => response({
+    traceId: 'trace-fixture', ts: 1,
+    dayData: { listenTime: 42, activeHour: 9, songListen: [song('songA', 'Track', 3)] },
+    weekData: null, monthData: null,
+  });
+  const result = await report('today');
+  assert.equal(result.code, undefined);
+  assert.equal(result.statistics.totalMs, 42000);
+  assert.equal(result.footprint.sections[1].stats[0].value, '42 sec');
+  respond = () => response({ sub_ret: null, dayData: { listenTime: 1 } });
+  assert.equal((await report('today')).statistics.totalMs, 1000);
+  respond = () => response({ dayData: null, weekData: null, monthData: null });
+  assert.equal((await report('week')).statistics.period, 'week');
+  respond = () => response({ ret: 'oops', dayData: {} });
+  assert.deepEqual(await report('today'), { code: 'malformed' });
+});
+
+
 // 旧版把带 qmk- 前缀的普通歌名也当成了本次请求的密钥回显。
 for (const candidate of ['qmk-new-fixture', undefined]) {
   test(`${candidate ? 'candidate' : 'saved'} key: both views keep key-like names and reject actual echoes`, async () => {
